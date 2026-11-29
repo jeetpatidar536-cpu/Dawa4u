@@ -417,9 +417,11 @@ add_shortcode( 'dawa4u_rx_upload', function () {
 	if ( ! is_user_logged_in() ) {
 		$out .= '<p class="d4-lead">Send a photo of your prescription. A licensed pharmacist reads it, adds your medicines and sends you the price. You pay only after that.</p>';
 		$out .= '<div class="d4u-card"><p><strong>Log in to send your prescription</strong> — so we can tell you when it’s ready.</p>';
+		$out .= function_exists( 'd4u_otp_wrap_open' ) ? d4u_otp_wrap_open( get_permalink() ) : '';
 		ob_start();
 		woocommerce_login_form( array( 'redirect' => get_permalink(), 'hidden' => false ) );
 		$out .= ob_get_clean();
+		$out .= function_exists( 'd4u_otp_wrap_close' ) ? d4u_otp_wrap_close() : '';
 		$out .= '<p class="d4u-small">New to dawa4u? <a href="' . esc_url( wc_get_page_permalink( 'myaccount' ) ) . '">Create an account</a>, then come back here.</p></div></div>';
 		return $out;
 	}

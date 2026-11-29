@@ -183,3 +183,36 @@ html.d4u-app .d4-main { padding-top: 8px; }
 @media (min-width: 900px) { html.d4u-app--customer .d4u-tabbar { max-width: 640px; margin: 0 auto; border-radius: 18px 18px 0 0; } }
 /* "View" buttons in My account → Orders were dark text on dark green */
 .woocommerce-orders-table .woocommerce-button, .woocommerce-orders-table .button { color: #fff !important; }
+
+/* mobile number + OTP log-in (inc/otp.php, assets/otp.js) */
+.d4u-login { max-width: 860px; }
+.d4u-otp { max-width: 460px; }
+.d4u-login > .d4u-otp, .d4u-otp--link { margin: 0 0 18px; }
+.d4u-login > .d4u-otp .d4u-otp__body { background: var(--card, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 18px; padding: 18px 20px; }
+.d4u-otp__title { margin: 0 0 4px; font-family: var(--sans, inherit); font-size: 20px; }
+.d4u-otp .d4u-small { margin: 0 0 14px; }
+.d4u-field > .d4u-otp__tel { display: flex; align-items: stretch; margin: 0; font-weight: 400; }
+.d4u-otp__tel input { flex: 1 1 auto; min-width: 0; }
+.d4u-otp__cc { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--outline, #b9c7b3); border-right: 0; border-radius: 12px 0 0 12px; background: var(--card2, #f5f5f5); color: var(--ink, #111); font: 600 16px var(--sans, inherit); }
+.d4u-otp .d4u-otp__tel input { border-radius: 0 12px 12px 0; letter-spacing: .04em; }
+.d4u-otp .d4u-otp__code { letter-spacing: .4em; font-size: 22px; text-align: center; max-width: 240px; }
+.d4u-otp .d4u-otp__go { width: 100%; }
+.d4u-otp .d4u-actions .d4u-otp__go { width: auto; flex: 1 1 180px; }
+.d4u-otp__go.is-busy { opacity: .7; cursor: progress; }
+.d4u-otp__again:disabled { opacity: .6; cursor: default; }
+.d4u-otp__msg { min-height: 1.4em; margin: 10px 0 0; font-size: 14px; color: var(--mute, #4b5563); }
+.d4u-otp__msg.is-bad { color: #b42318; font-weight: 600; }
+html.dark .d4u-otp__msg.is-bad, [data-theme="dark"] .d4u-otp__msg.is-bad { color: #fca5a5; }
+.d4u-otp__link { background: none; border: 0; padding: 0; color: var(--em-text, #1f5216); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.d4u-otp__switch { margin: 12px 0 0; }
+/* the email form waits under "instead" while the OTP box is in front */
+.d4u-login.is-otp:not(.d4u-login--web) .d4u-login__email,
+html:not(.d4u-app) .d4u-login--web.is-otp .d4u-login__email { display: none; }
+.d4u-login.is-otp .d4u-otp__phone, .d4u-login:not(.is-otp) .d4u-otp__email, .d4u-login:not(.is-otp) .d4u-otp__body { display: none; }
+.d4u-login:not(.is-otp) > .d4u-otp { margin-bottom: 8px; }
+/* "Website only": not shown inside the dawa4u apps */
+html.d4u-app .d4u-otp--web { display: none !important; }
+.d4u-otp-checkout { max-width: 520px; }
+.d4u-otp-checkout summary { cursor: pointer; min-height: 30px; }
+.d4u-otp-checkout[open] summary { margin-bottom: 12px; }
+.d4u-otp-checkout .d4u-otp__title { display: none; }
