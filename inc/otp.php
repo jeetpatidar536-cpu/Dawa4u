@@ -63,7 +63,7 @@ function d4u_otp_from_app() {
 /**
  * Send the code. Returns true or a WP_Error with a message for the admin log.
  *
- * Fast2SMS "otp" route: their own approved template "Your OTP: {#var#}" — no DLT set-up needed.
+ * Fast2SMS:            Quick SMS (route q, no DLT set-up needed); or, with an OTP template ID, their OTP API (needs DLT).
  * MSG91 SendOTP v5:     your DLT-approved OTP template (template ID); we pass our own code in "otp".
  * 2Factor:              /API/V1/{key}/SMS/{number}/{code}/{template name}.
  */
@@ -72,16 +72,38 @@ function d4u_otp_sms( $phone, $code ) {
 	$args = array( 'timeout' => 10 );
 	switch ( $o['provider'] ) {
 		case 'fast2sms':
-			$res = wp_remote_post(
-				'https://www.fast2sms.com/dev/bulkV2',
-				$args + array(
-					'headers' => array( 'authorization' => $o['key'], 'Content-Type' => 'application/json' ),
-					'body'    => wp_json_encode( array( 'route' => 'otp', 'variables_values' => $code, 'numbers' => $phone, 'flash' => '0' ) ),
-				)
-			);
-			$ok = function ( $j ) {
-				return ! empty( $j['return'] );
-			};
+			if ( '' !== $o['template'] ) {
+				// OTP API with your OTP template ID (needs DLT sender + template in Fast2SMS).
+				$res = wp_remote_post(
+					'https://www.fast2sms.com/dev/otp/send',
+					$args + array(
+						'headers' => array( 'authorization' => $o['key'], 'Content-Type' => 'application/json' ),
+						'body'    => wp_json_encode( array( 'mobile' => $phone, 'otp_id' => $o['template'], 'otp' => $code, 'otp_length' => D4U_OTP_LEN, 'otp_expiry' => (int) ( D4U_OTP_TTL / 60 ) ) ),
+					)
+				);
+				$ok = function ( $j ) {
+					return ! ( isset( $j['return'] ) && false === $j['return'] ) && ! ( isset( $j['status'] ) && in_array( $j['status'], array( false, 'error', 'failed' ), true ) );
+				};
+			} else {
+				// Quick SMS (route q): no DLT needed, sent from a random number, costs more per SMS.
+				$res = wp_remote_post(
+					'https://www.fast2sms.com/dev/bulkV2',
+					$args + array(
+						'headers' => array( 'authorization' => $o['key'], 'Content-Type' => 'application/json' ),
+						'body'    => wp_json_encode(
+							array(
+								'route'   => 'q',
+								'message' => $code . ' is your dawa4u login code. It works for ' . (int) ( D4U_OTP_TTL / 60 ) . ' minutes. Do not share it with anyone.',
+								'numbers' => $phone,
+								'flash'   => '0',
+							)
+						),
+					)
+				);
+				$ok = function ( $j ) {
+					return ! empty( $j['return'] );
+				};
+			}
 			break;
 		case 'msg91':
 			$url = add_query_arg(
@@ -524,7 +546,7 @@ function d4u_otp_settings_html() {
 	$out .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'd4u_otp', '_wpnonce', true, false ) . '<input type="hidden" name="action" value="d4u_otp"><table class="form-table">';
 
 	$out .= '<tr><th>SMS service</th><td><select name="provider">';
-	foreach ( array( '' => 'Off', 'fast2sms' => 'Fast2SMS (OTP route — no DLT set-up needed)', 'msg91' => 'MSG91 (needs your DLT-approved OTP template)', '2factor' => '2Factor.in' ) as $k => $l ) {
+	foreach ( array( '' => 'Off', 'fast2sms' => 'Fast2SMS (Quick SMS — no DLT set-up needed)', 'msg91' => 'MSG91 (needs your DLT-approved OTP template)', '2factor' => '2Factor.in' ) as $k => $l ) {
 		$out .= '<option value="' . esc_attr( $k ) . '"' . selected( $o['provider'], $k, false ) . '>' . esc_html( $l ) . '</option>';
 	}
 	$out .= '</select></td></tr>';
@@ -532,7 +554,7 @@ function d4u_otp_settings_html() {
 	$fixed = defined( 'D4U_SMS_KEY' );
 	$out  .= '<tr><th>API key</th><td>' . ( $fixed ? 'Set in wp-config.php (<code>D4U_SMS_KEY</code>).' : '<input name="key" type="password" class="regular-text" autocomplete="off" placeholder="' . ( $o['key'] ? 'Saved — leave empty to keep it' : '' ) . '">' );
 	$out  .= '<p class="description">Fast2SMS: Dev API → API key. MSG91: Authkey. 2Factor: API key from the dashboard.</p></td></tr>';
-	$out  .= '<tr><th>Template</th><td><input name="template" class="regular-text" value="' . esc_attr( $o['template'] ) . '"><p class="description">MSG91: OTP template ID (required). 2Factor: template name (optional). Not used for Fast2SMS.</p></td></tr>';
+	$out  .= '<tr><th>Template</th><td><input name="template" class="regular-text" value="' . esc_attr( $o['template'] ) . '"><p class="description">MSG91: OTP template ID (required). 2Factor: template name (optional). Fast2SMS: leave empty for Quick SMS (no DLT), or add your OTP template ID once your DLT sender and template are approved.</p></td></tr>';
 	$out  .= '<tr><th>Where</th><td><label><input type="radio" name="where" value="web"' . checked( $o['where'], 'web', false ) . '> Website only</label><br><label><input type="radio" name="where" value="all"' . checked( $o['where'], 'all', false ) . '> Website and the dawa4u phone apps</label></td></tr>';
 	$out  .= '<tr><th>Most codes a day</th><td><input name="daily" type="number" min="10" max="100000" class="small-text" value="' . esc_attr( (int) $o['daily'] ) . '"> <span class="description">All numbers together. Stops anyone from running up your SMS bill.</span></td></tr>';
 	$out  .= '<tr><th>Send a test code</th><td><input name="test" type="tel" class="regular-text" placeholder="Your 10-digit mobile number"> <span class="description">Optional. Sends one SMS after saving.</span></td></tr>';
