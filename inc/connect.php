@@ -934,7 +934,7 @@ function d4u_do_ph_key() {
 		d4u_back( 'API key turned off. Software using it can no longer reach your orders.', 'ok' );
 	}
 	set_transient( 'd4u_newkey_' . $uid, d4u_key_make( $uid ), 10 * MINUTE_IN_SECONDS );
-	d4u_back( 'Your new API key is ready. Copy it now — for safety it is shown only once.', 'ok' );
+	d4u_back( 'Your connection details are ready. Send them to your software company now — the key is shown only once.', 'ok' );
 }
 
 function d4u_do_ph_hook() {
@@ -1030,71 +1030,125 @@ function d4u_ph_view_connect( $uid, $boss ) {
 		return $out;
 	}
 
-	// How it fits together, in plain words.
-	$out .= '<div class="d4u-card d4p-conn__intro"><p><strong>Marg ERP doesn’t offer an open connection</strong> that other apps can plug into. So there are three ways to link it — pick what suits you:</p><ol>';
-	$out .= '<li><strong>Orders → Marg:</strong> download your dawa4u orders as a spreadsheet and bring them into Marg with its Excel import, or type the bill from it.</li>';
-	$out .= '<li><strong>Stock → dawa4u:</strong> export your stock from Marg as Excel/CSV and upload it here. You then see “in stock” next to every order.</li>';
-	$out .= '<li><strong>Automatic link:</strong> give the API key below to Marg’s support team or your software company. Their software can then pick up new orders, mark them packed with your bill number, and send your stock — by itself.</li>';
-	$out .= '</ol></div>';
-
-	$out .= '<div class="d4p-conn">';
-
-	/* 1. orders out */
-	$out .= '<section class="d4u-card d4p-conn__card"><span class="d4p-conn__n">1</span><h3>Download orders</h3>';
-	$out .= '<p class="d4u-small">One line per medicine: date, order no., customer, phone, address, item code, medicine, qty, MRP, amount, payment and your bill no. Opens in Excel. In Marg, use the import from Excel option for sale orders/bills, or ask Marg support to map these columns once.</p>' . $dl;
-	$out .= '<p class="d4u-small d4p-mute">Tip: when you pack an order, type your Marg bill number in the “Your bill no.” box. It appears in this file and on the order.</p></section>';
-
-	/* 2. stock in */
 	$stock = d4u_stock( $uid );
 	$at    = (int) get_user_meta( $uid, 'd4u_stock_at', true );
 	$src   = (string) get_user_meta( $uid, 'd4u_stock_src', true );
+	$key   = get_user_meta( $uid, 'd4u_api_key', true );
+	$new   = get_transient( 'd4u_newkey_' . $uid );
+	$used  = (int) get_user_meta( $uid, 'd4u_api_used', true );
+	$hook  = (string) get_user_meta( $uid, 'd4u_hook_url', true );
+	$base  = rest_url( D4U_API_NS . '/' );
+	$fresh = $at && d4u_stock_fresh( $uid );
 	$in    = 0;
 	foreach ( $stock as $s ) {
 		$in += $s['qty'] > 0 ? 1 : 0;
 	}
-	$out .= '<section class="d4u-card d4p-conn__card"><span class="d4p-conn__n">2</span><h3>Update your stock</h3>';
-	if ( $at && ! d4u_stock_fresh( $uid ) ) {
-		$out .= '<p class="d4p-conn__status"><span class="d4p-dot is-old"></span>' . esc_html( sprintf( 'Stock is older than %d days, so it isn’t used', D4U_STOCK_DAYS ) ) . ' <span class="d4p-mute">· last updated ' . esc_html( d4u_ph_when( $at ) ) . '</span></p>';
-	} elseif ( $at ) {
-		$out .= '<p class="d4p-conn__status"><span class="d4p-dot is-on"></span>' . esc_html( sprintf( '%d of %d dawa4u medicines in stock', $in, count( d4u_sellable_products() ) ) ) . ' <span class="d4p-mute">· updated ' . esc_html( d4u_ph_when( $at ) ) . ( 'api' === $src ? ' by your software' : ' from a file' ) . '</span></p>';
-	} else {
-		$out .= '<p class="d4p-conn__status"><span class="d4p-dot"></span>No stock uploaded yet</p>';
+	if ( $new ) {
+		delete_transient( 'd4u_newkey_' . $uid );
 	}
-	$out .= '<p class="d4u-small"><strong>Why it matters:</strong> when a customer orders, dawa4u checks every pharmacy that delivers to them and sends the order to one that has the medicines in stock. Upload at least once a day (stock older than ' . (int) D4U_STOCK_DAYS . ' days is ignored), or link your software below to keep it current.</p>';
-	$out .= '<p class="d4u-small">In Marg: Reports → Stock → export to Excel. Any file with an item name (or our item code) and a stock/qty column works — several batches of one medicine are added up. Include the <strong>Batch</strong> and <strong>Expiry</strong> columns and dawa4u tells the packer which batch to pick first, skips expired stock and warns you about stock that expires soon. Uploading replaces the old stock.</p>';
-	$out .= d4u_form_open( 'ph_stock', 'd4p-upload', true ) . '<input type="hidden" name="op" value="upload"><label class="d4u-field"><span>Stock file (CSV or Excel .xlsx)</span><input type="file" name="stock" accept=".csv,.xlsx,.xls,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label><button class="d4u-btn" type="submit">Upload stock</button></form>';
-	$out .= '<p class="d4u-small"><a href="' . esc_url( d4u_export_url( 'stock_template' ) ) . '">Download the stock template</a> (all dawa4u medicines with item codes' . ( $stock ? ' and your current stock' : '' ) . ')</p>';
+
+	/* Help video (English, with Hindi captions). */
+	$out .= '<section class="d4u-card d4p-help">';
+	$out .= '<video class="d4p-help__video" controls playsinline preload="none" poster="' . esc_url( D4U_URL . 'assets/connect-help.jpg' ) . '"><source src="' . esc_url( D4U_URL . 'assets/connect-help.mp4' ) . '" type="video/mp4"></video>';
+	$out .= '<div class="d4p-help__text"><h3>Watch first — 1 minute</h3><p class="d4u-small d4p-mute">English, with Hindi captions · हिंदी कैप्शन के साथ</p><ol class="d4p-help__list"><li>Export your stock from your billing software.</li><li>Drop the file below. That’s it for the day.</li><li>Want it automatic? Send your software company the connection details.</li></ol></div>';
+	$out .= '</section>';
+
+	/* Where things stand, at a glance. */
+	$out .= '<div class="d4p-glance">';
+	if ( $fresh ) {
+		$out .= '<span class="d4p-chip is-on"><span class="d4p-dot is-on"></span>Stock: ' . esc_html( sprintf( '%d medicines in stock', $in ) ) . ' <span class="d4p-mute">· ' . esc_html( d4u_ph_when( $at ) ) . '</span></span>';
+	} elseif ( $at ) {
+		$out .= '<span class="d4p-chip is-old"><span class="d4p-dot is-old"></span>Stock is old — upload today’s</span>';
+	} else {
+		$out .= '<span class="d4p-chip"><span class="d4p-dot"></span>Stock: not uploaded yet</span>';
+	}
+	if ( is_array( $key ) && $used ) {
+		$out .= '<span class="d4p-chip is-on"><span class="d4p-dot is-on"></span>Automatic link: working <span class="d4p-mute">· ' . esc_html( d4u_ph_when( $used ) ) . '</span></span>';
+	} elseif ( is_array( $key ) ) {
+		$out .= '<span class="d4p-chip"><span class="d4p-dot is-old"></span>Automatic link: waiting for your software company</span>';
+	} else {
+		$out .= '<span class="d4p-chip"><span class="d4p-dot"></span>Automatic link: off</span>';
+	}
+	$out .= '</div>';
+
+	/* Which software? Changes the "how to export" line. */
+	$sw = array(
+		'marg'     => array( 'Marg ERP', 'In Marg: <b>Stocks → Current Stock</b>, press Enter, then click <b>Excel</b>. For batch and expiry use <b>Stocks → Batch Stock</b> and export it the same way.' ),
+		'gofrugal' => array( 'GoFrugal', 'In GoFrugal: open the <b>current stock</b> report and export it as <b>Excel</b>.' ),
+		'busy'     => array( 'Busy', 'In Busy: open the <b>stock status</b> report and export it as <b>Excel</b>.' ),
+		'tally'    => array( 'Tally', 'In TallyPrime: open <b>Stock Summary</b>, press <b>Alt+E</b> (Export) and choose <b>Excel</b>.' ),
+		'other'    => array( 'Other / none', 'Any Excel or CSV file with the medicine name and the quantity works. No software? Download the template below, fill in the quantities and upload it.' ),
+	);
+	$out .= '<div class="d4u-card d4p-sw"><p class="d4p-sw__q">Which billing software do you use?</p><div class="d4p-sw__btns" role="group" aria-label="Billing software">';
+	foreach ( $sw as $k => $v ) {
+		$out .= '<button type="button" class="d4p-sw__btn' . ( 'marg' === $k ? ' on' : '' ) . '" data-d4p-sw="' . esc_attr( $k ) . '" aria-pressed="' . ( 'marg' === $k ? 'true' : 'false' ) . '">' . esc_html( $v[0] ) . '</button>';
+	}
+	$out .= '</div></div>';
+
+	$out .= '<div class="d4p-conn">';
+
+	/* WAY 1 — upload stock + download orders. */
+	$out .= '<section class="d4u-card d4p-conn__card d4p-conn__card--wide"><span class="d4p-conn__n">1</span><h3>Easy way: upload your stock once a day <span class="d4p-tag">1 minute</span></h3>';
+	$out .= '<p class="d4u-small">dawa4u sends each order to a nearby pharmacy that has the medicines. Keep your stock here up to date and you get the orders you can fill. Stock older than ' . (int) D4U_STOCK_DAYS . ' days is not used.</p>';
+	$out .= '<div class="d4p-steps"><div class="d4p-step"><span class="d4p-step__n">a</span><div><strong>Export your stock</strong>';
+	foreach ( $sw as $k => $v ) {
+		$out .= '<p class="d4u-small" data-d4p-swtext="' . esc_attr( $k ) . '"' . ( 'marg' === $k ? '' : ' hidden' ) . '>' . wp_kses( $v[1], array( 'b' => array() ) ) . '</p>';
+	}
+	$out .= '<p class="d4u-small d4p-mute">Batch and expiry columns are optional, but with them dawa4u tells the packer which batch to pick first and skips expired stock.</p></div></div>';
+
+	$out .= '<div class="d4p-step"><span class="d4p-step__n">b</span><div style="flex:1;min-width:0"><strong>Drop the file here</strong>';
+	$out .= d4u_form_open( 'ph_stock', 'd4p-upload', true ) . '<input type="hidden" name="op" value="upload">';
+	$out .= '<label class="d4p-drop"><input type="file" name="stock" accept=".csv,.xlsx,.xls,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>';
+	$out .= '<span class="d4p-drop__big">Drop your stock file here</span><span class="d4p-drop__small">or tap to choose · Excel or CSV · uploads by itself</span></label>';
+	$out .= '<noscript><button class="d4u-btn" type="submit">Upload stock</button></noscript></form>';
+	$out .= '<p class="d4u-small d4p-mute">Uploading replaces the old stock. <a href="' . esc_url( d4u_export_url( 'stock_template' ) ) . '">Download the stock template</a> (all dawa4u medicines with item codes' . ( $stock ? ' and your current stock' : '' ) . ').';
+	if ( $stock ) {
+		$out .= '</p>' . d4u_form_open( 'ph_stock', 'd4u-inline' ) . '<input type="hidden" name="op" value="clear"><button class="d4p-link d4p-mute" type="submit">Clear stock</button></form>';
+	} else {
+		$out .= '</p>';
+	}
 	$missed = get_transient( 'd4u_stockmiss_' . $uid );
 	if ( is_array( $missed ) && $missed ) {
 		delete_transient( 'd4u_stockmiss_' . $uid );
 		$out .= '<details class="d4p-miss"><summary>' . esc_html( count( $missed ) ) . ' lines didn’t match a dawa4u medicine</summary><p class="d4u-small d4p-mute">Medicines we don’t list yet, or names written differently. To match one, put its item code (from the template) in an “Item code” column.</p><p class="d4u-small">' . esc_html( implode( ' · ', array_slice( $missed, 0, 120 ) ) ) . ( count( $missed ) > 120 ? ' …' : '' ) . '</p></details>';
 	}
-	if ( $stock ) {
-		$out .= d4u_form_open( 'ph_stock', 'd4u-inline' ) . '<input type="hidden" name="op" value="clear"><button class="d4p-link" type="submit">Clear stock</button></form>';
-	}
-	$out .= '</section>';
+	$out .= '</div></div>';
 
-	/* 3. API key */
-	$key  = get_user_meta( $uid, 'd4u_api_key', true );
-	$new  = get_transient( 'd4u_newkey_' . $uid );
-	$used = (int) get_user_meta( $uid, 'd4u_api_used', true );
-	$base = rest_url( D4U_API_NS . '/' );
-	$out .= '<section class="d4u-card d4p-conn__card d4p-conn__card--wide"><span class="d4p-conn__n">3</span><h3>Automatic link (API key)</h3>';
+	$out .= '<div class="d4p-step"><span class="d4p-step__n">c</span><div><strong>Bill dawa4u orders in your software</strong><p class="d4u-small">Download your orders as a spreadsheet (one line per medicine, with item code, qty, MRP and customer). Bring it into your software with its Excel import, or bill from it. When you pack an order, type your bill number in “Your bill no.” — it shows in this file.</p>' . $dl . '</div></div>';
+	$out .= '</div></section>';
+
+	/* WAY 2 — automatic link through the software company. */
+	$msg  = "Hello,\n\nWe sell on dawa4u (dawa4u.in), an online medicine delivery service. Please connect our billing software to dawa4u so orders come in and our stock goes out by itself.\n\n";
+	$msg .= 'Address: ' . $base . "\n";
+	$msg .= 'API key: ' . ( $new ? $new : '(we will send it separately)' ) . "\n";
+	$msg .= "Send the key in the X-Dawa4u-Key header. JSON. Main requests:\n";
+	$msg .= "- GET orders?status=to_pack&since=<time> — new orders with item codes, qty, MRP, customer and address\n";
+	$msg .= "- POST orders/{id}/packed with {\"bill_no\":\"...\"} — after billing\n";
+	$msg .= "- GET medicines — dawa4u item codes, to map to your item master\n";
+	$msg .= "- POST stock with {\"items\":[{\"sku\":\"...\",\"qty\":0}]} — our stock\n";
+	$msg .= "Full list: dawa4u pharmacy dashboard → Billing software → Technical details. dawa4u can also POST each new order to your server (signed, HMAC-SHA256).\n\nThank you,\n" . d4u_partner_name( $uid );
+	$wa = 'https://wa.me/?text=' . rawurlencode( $msg );
+	$em = 'mailto:?subject=' . rawurlencode( 'Connect our billing software to dawa4u' ) . '&body=' . rawurlencode( $msg );
+
+	$out .= '<section class="d4u-card d4p-conn__card d4p-conn__card--wide"><span class="d4p-conn__n">2</span><h3>Automatic way: your software company connects it once</h3>';
+	$out .= '<p class="d4u-small">Then orders reach your billing software and your stock reaches dawa4u by themselves — no daily upload. You only send them the connection details; they do the rest.</p>';
 	if ( $new ) {
-		delete_transient( 'd4u_newkey_' . $uid );
-		$out .= '<div class="d4p-keynew" data-d4p-stay><p><strong>Your API key</strong> — copy it now and give it only to your software company. It won’t be shown again.</p>' . d4u_ph_copybox( $new, 'Copy key' ) . '</div>';
-	}
-	if ( is_array( $key ) ) {
-		$out .= '<p class="d4p-conn__status"><span class="d4p-dot is-on"></span>Key on — ends in <code>…' . esc_html( $key['last4'] ) . '</code> <span class="d4p-mute">· made ' . esc_html( d4u_ph_when( $key['created'] ) ) . ' · ' . ( $used ? 'last used ' . esc_html( d4u_ph_when( $used ) ) : 'not used yet' ) . '</span></p>';
-		$out .= '<div class="d4p-row-btns">' . d4u_form_open( 'ph_key', 'd4u-inline' ) . '<input type="hidden" name="op" value="make"><button class="d4u-btn d4u-btn--ghost" type="submit">Make a new key</button></form>';
+		$out .= '<div class="d4p-keynew d4p-pack" data-d4p-stay><p><strong>Your connection details are ready.</strong> Send them to your software company now — for safety the key is shown only this once.</p>';
+		$out .= '<p class="d4u-small">Address</p>' . d4u_ph_copybox( $base, 'Copy' ) . '<p class="d4u-small">API key</p>' . d4u_ph_copybox( $new, 'Copy key' );
+		$out .= '<div class="d4p-row-btns"><a class="d4u-btn d4p-wa" href="' . esc_attr( $wa ) . '" target="_blank" rel="noopener">Send on WhatsApp</a><a class="d4u-btn d4u-btn--ghost" href="' . esc_attr( $em ) . '">Send by email</a><button type="button" class="d4u-btn d4u-btn--ghost" data-copy="' . esc_attr( $msg ) . '">Copy everything</button></div>';
+		$out .= '<p class="d4u-small d4p-mute">Send it only to your software company. The key lets them see and pack your dawa4u orders.</p></div>';
+	} elseif ( is_array( $key ) ) {
+		$out .= '<p class="d4p-conn__status"><span class="d4p-dot ' . ( $used ? 'is-on' : 'is-old' ) . '"></span>' . ( $used ? 'Connected — last used ' . esc_html( d4u_ph_when( $used ) ) : 'Key made ' . esc_html( d4u_ph_when( $key['created'] ) ) . ' — your software company hasn’t connected yet' ) . ' <span class="d4p-mute">· key ends in …' . esc_html( $key['last4'] ) . '</span></p>';
+		$out .= '<div class="d4p-row-btns">' . d4u_form_open( 'ph_key', 'd4u-inline' ) . '<input type="hidden" name="op" value="make"><button class="d4u-btn d4u-btn--ghost" type="submit">Get new connection details</button></form>';
 		$out .= d4u_form_open( 'ph_key', 'd4u-inline' ) . '<input type="hidden" name="op" value="off"><button class="d4u-btn d4u-btn--ghost d4p-danger" type="submit">Turn off</button></form></div>';
-		$out .= '<p class="d4u-small d4p-mute">A new key stops the old one at once. Lost it, or someone left? Make a new key.</p>';
+		$out .= '<p class="d4u-small d4p-mute">Lost the key, or changing software company? “Get new connection details” makes a new key and stops the old one at once.</p>';
 	} else {
-		$out .= '<p class="d4p-conn__status"><span class="d4p-dot"></span>No key yet</p>';
-		$out .= d4u_form_open( 'ph_key', 'd4u-inline' ) . '<input type="hidden" name="op" value="make"><button class="d4u-btn" type="submit">Make an API key</button></form>';
+		$out .= d4u_form_open( 'ph_key', 'd4u-inline' ) . '<input type="hidden" name="op" value="make"><button class="d4u-btn d4p-bigbtn" type="submit">Get connection details</button></form>';
+		$out .= '<p class="d4u-small d4p-mute">You’ll get a ready message with everything they need, to send on WhatsApp or email.</p>';
 	}
 
-	$out .= '<h4>For your software company</h4>';
+	/* Technical details — for the software company, folded away. */
+	$out .= '<details class="d4p-miss d4p-tech"><summary>Technical details (for your software company)</summary>';
 	$out .= '<p class="d4u-small">Address: </p>' . d4u_ph_copybox( $base, 'Copy' );
 	$out .= '<p class="d4u-small">Send the key in the <code>X-Dawa4u-Key</code> header on every request. Answers are JSON.</p>';
 	$out .= '<div class="d4p-tablewrap"><table class="d4p-table d4p-api"><thead><tr><th>Request</th><th>What it does</th></tr></thead><tbody>';
@@ -1114,22 +1168,10 @@ function d4u_ph_view_connect( $uid, $boss ) {
 	$out .= '</tbody></table></div>';
 	$out .= '<p class="d4u-small">Example:</p>' . d4u_ph_copybox( 'curl -H "X-Dawa4u-Key: YOUR_KEY" "' . $base . 'orders?status=to_pack"', 'Copy' );
 
-	$msg  = "Hello,\n\nWe sell on dawa4u (dawa4u.in), an online medicine delivery service. We would like our billing software to pick up dawa4u orders automatically.\n\n";
-	$msg .= 'dawa4u has a REST API (JSON): ' . $base . "\n";
-	$msg .= "- Login: our API key in the X-Dawa4u-Key header (we will share the key separately).\n";
-	$msg .= "- GET orders?status=to_pack&since=<time> — new orders with item codes, qty, MRP, customer and address.\n";
-	$msg .= "- POST orders/{id}/packed with {\"bill_no\": \"...\"} — after billing.\n";
-	$msg .= "- GET medicines — dawa4u item codes, to map to your item master.\n";
-	$msg .= "- POST stock with {\"items\":[{\"sku\":\"...\",\"qty\":0}]} — our stock.\n";
-	$msg .= "- Optional: dawa4u can POST each new order to your server (signed with HMAC-SHA256).\n\nCan you set this up for us?\n\nThank you,\n" . d4u_partner_name( $uid );
-	$out .= '<details class="d4p-miss"><summary>Message to send Marg support or your software company</summary><textarea class="d4p-msg" readonly rows="14">' . esc_textarea( $msg ) . '</textarea><button type="button" class="d4u-btn d4u-btn--ghost" data-copy="' . esc_attr( $msg ) . '">Copy message</button></details>';
-	$out .= '</section>';
-
-	/* 4. webhook */
-	$hook   = (string) get_user_meta( $uid, 'd4u_hook_url', true );
+	// Webhook: instant alerts.
 	$secret = get_transient( 'd4u_newsecret_' . $uid );
-	$out   .= '<section class="d4u-card d4p-conn__card d4p-conn__card--wide"><span class="d4p-conn__n">4</span><h3>Instant new-order alerts (webhook)</h3>';
-	$out   .= '<p class="d4u-small">Optional, for software companies: dawa4u sends each order to this address the moment it arrives or changes (new prescription to check, new order to pack, picked up, delivered, cancelled), so their software doesn’t have to keep asking.</p>';
+	$out   .= '<h4>Instant new-order alerts (webhook, optional)</h4>';
+	$out   .= '<p class="d4u-small">dawa4u sends each order to this address the moment it arrives or changes (new prescription to check, new order to pack, picked up, delivered, cancelled), so the software doesn’t have to keep asking.</p>';
 	if ( $secret ) {
 		delete_transient( 'd4u_newsecret_' . $uid );
 		$out .= '<div class="d4p-keynew" data-d4p-stay><p><strong>Signing secret</strong> — give it to your software company with the key. It won’t be shown again.</p>' . d4u_ph_copybox( $secret, 'Copy secret' ) . '</div>';
@@ -1142,6 +1184,6 @@ function d4u_ph_view_connect( $uid, $boss ) {
 		$out .= d4u_form_open( 'ph_hook', 'd4u-inline' ) . '<input type="hidden" name="op" value="off"><button class="d4u-btn d4u-btn--ghost d4p-danger" type="submit">Turn off</button></form></div>';
 	}
 	$out .= '<p class="d4u-small d4p-mute">Each alert is a JSON POST with <code>event</code> (e.g. <code>order.to_pack</code>) and the full <code>order</code>. Header <code>X-Dawa4u-Signature: sha256=…</code> is the HMAC-SHA256 of the body with the signing secret.</p>';
-	$out .= '</section></div>';
+	$out .= '</details></section></div>';
 	return $out;
 }

@@ -37,6 +37,34 @@
     }
   });
 
+  /* ---------- Billing software screen: software picker, drop-to-upload ---------- */
+  (function () {
+    var SW = 'd4u-billsw', btns = document.querySelectorAll('[data-d4p-sw]');
+    function pick(k) {
+      if (!document.querySelector('[data-d4p-swtext="' + k + '"]')) return;
+      Array.prototype.forEach.call(btns, function (b) { var on = b.getAttribute('data-d4p-sw') === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-d4p-swtext]'), function (p) { p.hidden = p.getAttribute('data-d4p-swtext') !== k; });
+    }
+    if (btns.length) {
+      try { var saved = localStorage.getItem(SW); if (saved) pick(saved); } catch (x) {}
+      Array.prototype.forEach.call(btns, function (b) {
+        b.addEventListener('click', function () { var k = b.getAttribute('data-d4p-sw'); pick(k); try { localStorage.setItem(SW, k); } catch (x) {} });
+      });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.d4p-drop'), function (zone) {
+      var input = zone.querySelector('input[type=file]'), big = zone.querySelector('.d4p-drop__big');
+      if (!input) return;
+      ['dragenter', 'dragover'].forEach(function (ev) { zone.addEventListener(ev, function () { zone.classList.add('is-over'); }); });
+      ['dragleave', 'drop'].forEach(function (ev) { zone.addEventListener(ev, function () { zone.classList.remove('is-over'); }); });
+      input.addEventListener('change', function () {
+        if (!input.files || !input.files.length) return;
+        zone.classList.add('is-busy');
+        if (big) big.textContent = 'Uploading ' + input.files[0].name + '…';
+        input.form.submit();
+      });
+    });
+  })();
+
   if (!cfg.poll || !cfg.counts) return;
 
   /* ---------- typing protection: never reload over a half-filled form ---------- */
@@ -50,6 +78,7 @@
     var a = document.activeElement;
     return Date.now() - lastInput < 60000 ||
       document.querySelector('form.d4u-dirty, details[open], [data-d4p-stay]') ||
+      Array.prototype.some.call(document.querySelectorAll('video'), function (v) { return !v.paused; }) ||
       (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
   }
 
