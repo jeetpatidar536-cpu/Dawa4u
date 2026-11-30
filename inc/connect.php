@@ -205,121 +205,6 @@ function d4u_read_xlsx( $path ) {
 	return $rows;
 }
 
-/**
- * Turn a stock file into [ sku => [ 'qty' => n ] ].
- *
- * Looks for a header row with an item code (or item name) column and a stock / qty column,
- * so a Marg "Stock" report, our template or a plain two-column file all work.
- * Several batches of one medicine are added together.
- */
-function d4u_parse_stock_rows( $rows ) {
-	$norm = function ( $h ) {
-		return preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $h ) );
-	};
-	$sku_names  = array( 'itemcode', 'dawa4ucode', 'sku', 'code', 'productcode', 'itemid', 'dawa4uitemcode' );
-	$name_names = array( 'itemname', 'medicine', 'medicinename', 'name', 'product', 'productname', 'item', 'description', 'itemdescription', 'particulars' );
-	$qty_names  = array( 'stock', 'yourstock', 'qty', 'quantity', 'closingstock', 'closing', 'closingqty', 'balance', 'balqty', 'balanceqty', 'currentstock', 'stockqty', 'availableqty', 'available', 'clqty' );
-
-	$head = -1;
-	$cs   = -1;
-	$cn   = -1;
-	$cq   = -1;
-	$cb   = -1;
-	$ce   = -1;
-	foreach ( array_slice( $rows, 0, 25, true ) as $i => $r ) {
-		$s = -1;
-		$n = -1;
-		$q = -1;
-		$b = -1;
-		$e = -1;
-		foreach ( $r as $j => $cell ) {
-			$h = $norm( $cell );
-			if ( '' === $h ) {
-				continue;
-			}
-			if ( $b < 0 && in_array( $h, array( 'batch', 'batchno', 'batchnumber', 'bno', 'batchnum', 'lot', 'lotno' ), true ) ) {
-				$b = $j;
-			} elseif ( $e < 0 && ( 0 === strpos( $h, 'exp' ) ) ) {
-				$e = $j;
-			} elseif ( $s < 0 && in_array( $h, $sku_names, true ) ) {
-				$s = $j;
-			} elseif ( $n < 0 && in_array( $h, $name_names, true ) ) {
-				$n = $j;
-			} elseif ( $q < 0 && ( in_array( $h, $qty_names, true ) || ( false !== strpos( $h, 'stock' ) && false === strpos( $h, 'value' ) ) ) ) {
-				$q = $j;
-			}
-		}
-		if ( $q >= 0 && ( $s >= 0 || $n >= 0 ) ) {
-			list( $head, $cs, $cn, $cq, $cb, $ce ) = array( $i, $s, $n, $q, $b, $e );
-			break;
-		}
-	}
-	if ( $head < 0 ) {
-		return new WP_Error( 'd4u_cols', 'We couldn’t find the columns. The file needs a heading row with “Item code” (or “Item name”) and “Stock” (or “Qty”). Download the stock template below to see the layout.' );
-	}
-
-	$products = d4u_sellable_products();
-	$by_sku   = array();
-	$by_name  = array();
-	$twice    = array();
-	foreach ( $products as $sku => $p ) {
-		$by_sku[ strtolower( $sku ) ] = $sku;
-		$k                            = d4u_name_key( $p->get_name() );
-		if ( '' === $k ) {
-			continue;
-		}
-		if ( isset( $by_name[ $k ] ) ) {
-			$twice[ $k ] = true;
-		}
-		$by_name[ $k ] = $sku;
-	}
-	foreach ( array_keys( $twice ) as $k ) {
-		unset( $by_name[ $k ] ); // two medicines with the same name: only the item code can tell them apart
-	}
-
-	$stock   = array();
-	$raw     = array();
-	$missed  = array();
-	$matched = 0;
-	foreach ( array_slice( $rows, $head + 1 ) as $r ) {
-		$code = $cs >= 0 && isset( $r[ $cs ] ) ? strtolower( trim( $r[ $cs ] ) ) : '';
-		$name = $cn >= 0 && isset( $r[ $cn ] ) ? trim( $r[ $cn ] ) : '';
-		$qraw = isset( $r[ $cq ] ) ? str_replace( ',', '', (string) $r[ $cq ] ) : '';
-		if ( '' === $code && '' === $name ) {
-			continue;
-		}
-		if ( ! preg_match( '/-?\d+(\.\d+)?/', $qraw, $m ) ) {
-			continue; // totals, notes, blank stock
-		}
-		$qty = max( 0, (int) floor( (float) $m[0] ) );
-		$sku = '';
-		if ( '' !== $code && isset( $by_sku[ $code ] ) ) {
-			$sku = $by_sku[ $code ];
-		} elseif ( '' !== $name ) {
-			$k = d4u_name_key( $name );
-			if ( isset( $by_name[ $k ] ) ) {
-				$sku = $by_name[ $k ];
-			}
-		}
-		if ( '' === $sku ) {
-			if ( count( $missed ) < 400 ) {
-				$missed[] = '' !== $name ? $name : $code;
-			}
-			continue;
-		}
-		$matched++;
-		$raw[ $sku ][] = array(
-			'n' => $cb >= 0 && isset( $r[ $cb ] ) ? trim( (string) $r[ $cb ] ) : '',
-			'e' => $ce >= 0 && isset( $r[ $ce ] ) ? d4u_parse_expiry( $r[ $ce ] ) : '',
-			'q' => $qty,
-		);
-	}
-	foreach ( $raw as $sku => $batches ) { // several batches of one medicine add up; expired ones don't count
-		$stock[ $sku ] = d4u_stock_entry( $batches );
-	}
-	return array( $stock, array_values( array_unique( $missed ) ), $matched );
-}
-
 /* ------------------------------------------------------------------ API keys */
 
 function d4u_key_hash( $key ) {
@@ -442,6 +327,7 @@ function d4u_api_order( $o ) {
 			'amount'     => round( (float) $item->get_total(), 2 ),
 			'rx'         => $p ? d4u_needs_rx( $p ) : false,
 			'your_stock' => ( $sku && isset( $stock[ $sku ] ) ) ? (int) $stock[ $sku ]['qty'] : null,
+			'your_code'  => ( $mine = d4u_codes_theirs( (int) $o->get_meta( '_d4u_pharmacy' ), $sku ) ) ? $mine['code'] : null,
 		);
 	}
 	$charges = array();
@@ -692,6 +578,9 @@ add_action( 'rest_api_init', function () {
 				$n       = 0;
 				foreach ( $items as $it ) {
 					$sku = is_array( $it ) && isset( $it['sku'] ) ? (string) $it['sku'] : '';
+					if ( '' === $sku && is_array( $it ) && isset( $it['your_code'] ) ) { // their own code, linked on the Item codes screen
+						$sku = d4u_codes_sku_for( $uid, (string) $it['your_code'] );
+					}
 					if ( ! isset( $known[ $sku ] ) || ! isset( $it['qty'] ) || ! is_numeric( $it['qty'] ) ) {
 						if ( count( $unknown ) < 100 ) {
 							$unknown[] = substr( $sku, 0, 60 );
@@ -836,6 +725,21 @@ add_action( 'template_redirect', function () {
 		d4u_csv_out( 'dawa4u-stock.csv', $rows );
 	}
 
+	if ( 'codes' === $what && ! $boss ) {
+		$cat  = d4u_codes_catalog();
+		$at   = (int) get_user_meta( $uid, 'd4u_raw_at', true );
+		$rows = array( array( 'Your item code', 'Your item name', 'dawa4u item code', 'dawa4u medicine', 'Contains', 'Pack', 'MRP', 'Your stock', 'Status', 'Suggestion — not checked yet' ) );
+		$list = d4u_codes_rows( $uid, 'seen = ' . $at, array( 'order' => "(sku IS NOT NULL AND sku <> '') DESC, name ASC" ) );
+		foreach ( $list as $r ) {
+			$sku = (string) $r['sku'];
+			$c   = '' !== $sku && isset( $cat['items'][ $sku ] ) ? $cat['items'][ $sku ] : null;
+			$st  = $c ? 'Linked' : ( null === $r['sku'] && '' !== (string) $r['sugg'] ? 'To check' : 'Not on dawa4u' );
+			$sg     = 'To check' === $st ? json_decode( (string) $r['sugg'], true ) : null;
+			$rows[] = array( d4u_csv_cell( $r['code'] ), d4u_csv_cell( $r['name'] ), $c ? $sku : '', $c ? d4u_csv_cell( $c['name'] ) : '', $c ? d4u_csv_cell( $c['salt'] ) : '', $c ? d4u_csv_cell( $c['pack'] ) : '', $c ? $c['mrp'] : '', (int) $r['qty'], $st, $sg && isset( $cat['items'][ $sg[0][0] ] ) ? d4u_csv_cell( $sg[0][0] . ' ' . $cat['items'][ $sg[0][0] ]['name'] . ' ?' ) : '' );
+		}
+		d4u_csv_out( 'my-products-in-dawa4u-style.csv', $rows );
+	}
+
 	if ( 'orders' !== $what ) {
 		wp_die( 'Unknown download.', 'dawa4u', array( 'response' => 404 ) );
 	}
@@ -856,7 +760,7 @@ add_action( 'template_redirect', function () {
 		'order'        => 'ASC',
 	) );
 
-	$head = array( 'Date', 'Time', 'Order no', 'Status', 'Customer', 'Phone', 'Address', 'PIN', 'Item code', 'Medicine', 'Contains', 'Pack', 'Qty', 'MRP', 'Amount', 'Order total', 'Payment', 'Paid', 'Your bill no' );
+	$head = array( 'Date', 'Time', 'Order no', 'Status', 'Customer', 'Phone', 'Address', 'PIN', 'Item code', 'Your item code', 'Medicine', 'Contains', 'Pack', 'Qty', 'MRP', 'Amount', 'Order total', 'Payment', 'Paid', 'Your bill no' );
 	if ( $boss ) {
 		$head[] = 'Pharmacy';
 	}
@@ -883,8 +787,10 @@ add_action( 'template_redirect', function () {
 			}
 			$p   = $item->get_product();
 			$qty = (int) $item->get_quantity();
-			$row = array_merge( $base, array(
+			$mine = $p ? d4u_codes_theirs( (int) $o->get_meta( '_d4u_pharmacy' ), $p->get_sku() ) : '';
+			$row  = array_merge( $base, array(
 				$p ? $p->get_sku() : '',
+				is_array( $mine ) ? d4u_csv_cell( $mine['code'] ) : '',
 				d4u_csv_cell( $item->get_name() ),
 				$p ? d4u_csv_cell( get_post_meta( $p->get_id(), '_d4u_salt', true ) ) : '',
 				$p ? d4u_csv_cell( get_post_meta( $p->get_id(), '_d4u_pack', true ) ) : '',
@@ -901,7 +807,7 @@ add_action( 'template_redirect', function () {
 			$lines++;
 		}
 		if ( ! $lines ) { // a prescription request the pharmacist hasn't filled in yet
-			$row = array_merge( $base, array( '', 'Prescription sent — medicines not added yet', '', '', '', '', '', round( (float) $o->get_total(), 2 ) ), $tail );
+			$row = array_merge( $base, array( '', '', 'Prescription sent — medicines not added yet', '', '', '', '', '', round( (float) $o->get_total(), 2 ) ), $tail );
 			if ( $boss ) {
 				$row[] = d4u_csv_cell( d4u_partner_name( (int) $o->get_meta( '_d4u_pharmacy' ) ) );
 			}
@@ -973,6 +879,7 @@ function d4u_do_ph_stock() {
 		delete_user_meta( $uid, 'd4u_stock' );
 		delete_user_meta( $uid, 'd4u_stock_at' );
 		delete_user_meta( $uid, 'd4u_stock_src' );
+		delete_user_meta( $uid, 'd4u_raw_at' );
 		d4u_back( 'Stock cleared.', 'ok' );
 	}
 	$f = isset( $_FILES['stock'] ) ? $_FILES['stock'] : null; // phpcs:ignore
@@ -990,17 +897,15 @@ function d4u_do_ph_stock() {
 	if ( is_wp_error( $rows ) ) {
 		d4u_back( $rows->get_error_message(), 'error' );
 	}
-	$res = d4u_parse_stock_rows( $rows );
-	if ( is_wp_error( $res ) ) {
-		d4u_back( $res->get_error_message(), 'error' );
+	$c = d4u_codes_upload( $uid, $rows );
+	if ( is_wp_error( $c ) ) {
+		d4u_back( $c->get_error_message(), 'error' );
 	}
-	list( $stock, $missed, $matched ) = $res;
-	if ( ! $stock ) {
-		d4u_back( 'None of the lines matched a dawa4u medicine. Use the “Item code” column from the stock template, or medicine names exactly as on dawa4u.', 'error' );
+	$msg = sprintf( 'Read %s items from your file. %s are linked to dawa4u medicines and used for orders.', number_format_i18n( $c['items'] ), number_format_i18n( $c['linked'] ) );
+	if ( $c['check'] ) {
+		$msg .= sprintf( ' %s look like dawa4u medicines — check them once in Item codes.', number_format_i18n( $c['check'] ) );
 	}
-	d4u_stock_save( $uid, $stock, 'file' );
-	set_transient( 'd4u_stockmiss_' . $uid, $missed, 10 * MINUTE_IN_SECONDS );
-	d4u_back( sprintf( 'Stock updated for %d dawa4u medicines.', count( $stock ) ) . ( $missed ? sprintf( ' %d lines in your file are not on dawa4u (listed below) — that’s fine.', count( $missed ) ) : '' ), 'ok' );
+	d4u_back( $msg, $c['linked'] || $c['check'] ? 'ok' : 'error' );
 }
 
 /* ------------------------------------------------------------------ the "Billing software" screen */
@@ -1101,16 +1006,15 @@ function d4u_ph_view_connect( $uid, $boss ) {
 	$out .= '<label class="d4p-drop"><input type="file" name="stock" accept=".csv,.xlsx,.xls,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>';
 	$out .= '<span class="d4p-drop__big">Drop your stock file here</span><span class="d4p-drop__small">or tap to choose · Excel or CSV · uploads by itself</span></label>';
 	$out .= '<noscript><button class="d4u-btn" type="submit">Upload stock</button></noscript></form>';
-	$out .= '<p class="d4u-small d4p-mute">Uploading replaces the old stock. <a href="' . esc_url( d4u_export_url( 'stock_template' ) ) . '">Download the stock template</a> (all dawa4u medicines with item codes' . ( $stock ? ' and your current stock' : '' ) . ').';
+	$out .= '<p class="d4u-small d4p-mute">Your own item codes and names are kept as they are — dawa4u links them to its medicines in <a href="' . esc_url( d4u_ph_url( 'codes' ) ) . '">Item codes</a>. Uploading replaces the old stock. <a href="' . esc_url( d4u_export_url( 'stock_template' ) ) . '">Download the stock template</a> (all dawa4u medicines with item codes' . ( $stock ? ' and your current stock' : '' ) . ').';
 	if ( $stock ) {
 		$out .= '</p>' . d4u_form_open( 'ph_stock', 'd4u-inline' ) . '<input type="hidden" name="op" value="clear"><button class="d4p-link d4p-mute" type="submit">Clear stock</button></form>';
 	} else {
 		$out .= '</p>';
 	}
-	$missed = get_transient( 'd4u_stockmiss_' . $uid );
-	if ( is_array( $missed ) && $missed ) {
-		delete_transient( 'd4u_stockmiss_' . $uid );
-		$out .= '<details class="d4p-miss"><summary>' . esc_html( count( $missed ) ) . ' lines didn’t match a dawa4u medicine</summary><p class="d4u-small d4p-mute">Medicines we don’t list yet, or names written differently. To match one, put its item code (from the template) in an “Item code” column.</p><p class="d4u-small">' . esc_html( implode( ' · ', array_slice( $missed, 0, 120 ) ) ) . ( count( $missed ) > 120 ? ' …' : '' ) . '</p></details>';
+	if ( function_exists( 'd4u_codes_counts' ) && get_user_meta( $uid, 'd4u_raw_at', true ) ) {
+		$cc = d4u_codes_counts( $uid );
+		$out .= '<p class="d4u-small"><strong>' . esc_html( number_format_i18n( $cc['linked'] ) ) . '</strong> of your ' . esc_html( number_format_i18n( $cc['items'] ) ) . ' items are linked to dawa4u.' . ( $cc['check'] ? ' <a href="' . esc_url( d4u_ph_url( 'codes' ) ) . '">' . esc_html( number_format_i18n( $cc['check'] ) ) . ' need a quick check →</a>' : ' <a href="' . esc_url( d4u_ph_url( 'codes' ) ) . '">See your products in dawa4u style →</a>' ) . '</p>';
 	}
 	$out .= '</div></div>';
 
@@ -1154,12 +1058,12 @@ function d4u_ph_view_connect( $uid, $boss ) {
 	$out .= '<div class="d4p-tablewrap"><table class="d4p-table d4p-api"><thead><tr><th>Request</th><th>What it does</th></tr></thead><tbody>';
 	$rows = array(
 		array( 'GET orders', 'Open orders. <code>?status=</code> open · to_check · to_pack · request · with_rider · delivered · cancelled · all. <code>?since=</code> date/time: only orders changed since then (for checking every minute).' ),
-		array( 'GET orders/{id}', 'One order: customer, address, PIN, items with item code, qty, MRP, amount, payment, your stock.' ),
+		array( 'GET orders/{id}', 'One order: customer, address, PIN, items with dawa4u item code and <code>your_code</code> (your own item code), qty, MRP, amount, payment, your stock.' ),
 		array( 'POST orders/{id}/packed', 'Mark packed and ready for the rider. Body <code>{"bill_no":"A-1043"}</code> (optional).' ),
 		array( 'POST orders/{id}/prescription', 'Body <code>{"decision":"approve"}</code> or <code>{"decision":"reject","reason":"…"}</code>. The pharmacist must have read the prescription.' ),
 		array( 'POST orders/{id}/pass', 'You don’t have the medicines: the order goes to the next pharmacy near the customer. Body <code>{"reason":"…"}</code> (optional).' ),
 		array( 'GET medicines', 'All dawa4u medicines with item code, contents, pack, MRP, Rx and your stock.' ),
-		array( 'GET / POST stock', 'Read or send stock. Body <code>{"items":[{"sku":"d4u-…","qty":12}],"replace":false}</code>. Add <code>"batches":[{"batch":"A12","expiry":"2027-12","qty":12}]</code> to an item so the packer is told which batch to pick first.' ),
+		array( 'GET / POST stock', 'Read or send stock. Body <code>{"items":[{"sku":"d4u-…","qty":12}],"replace":false}</code> — or send your own code as <code>"your_code"</code> instead of <code>sku</code> once it is linked on the Item codes screen. Add <code>"batches":[{"batch":"A12","expiry":"2027-12","qty":12}]</code> to an item so the packer is told which batch to pick first.' ),
 		array( 'GET me', 'Your shop name, PIN codes and order counts — to test the key.' ),
 	);
 	foreach ( $rows as $r ) {

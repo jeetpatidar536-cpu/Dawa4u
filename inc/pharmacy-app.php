@@ -178,7 +178,7 @@ function d4u_ph_app() {
 	}
 
 	$tab   = isset( $_GET['tab'] ) ? sanitize_key( $_GET['tab'] ) : 'home'; // phpcs:ignore
-	$tabs  = array( 'home', 'rx', 'pack', 'requests', 'rider', 'history', 'medicines', 'restock', 'connect', 'profile' );
+	$tabs  = array( 'home', 'rx', 'pack', 'requests', 'rider', 'history', 'medicines', 'restock', 'connect', 'codes', 'profile' );
 	$tab   = in_array( $tab, $tabs, true ) ? $tab : 'home';
 	$count = d4u_ph_counts( $uid );
 	$title = ( $count['action'] ? '(' . $count['action'] . ') ' : '' ) . 'Pharmacy · dawa4u';
@@ -193,6 +193,7 @@ function d4u_ph_app() {
 		'medicines' => array( 'Medicine list', 'pill', 0 ),
 		'restock'   => array( 'Restock & expiry', 'trend', 0 ),
 		'connect'   => array( 'Billing software', 'plug', 0 ),
+		'codes'     => array( 'Item codes', 'pill', 0 ),
 		'profile'   => array( $boss ? 'Partners' : 'Shop details', 'store', 0 ),
 	);
 

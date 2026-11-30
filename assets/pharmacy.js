@@ -65,6 +65,14 @@
     });
   })();
 
+  /* ---------- Item codes: choosing "another medicine" clears the radio, and back ---------- */
+  document.addEventListener('change', function (e) {
+    var t = e.target, box = t.closest && t.closest('.d4p-codes__item');
+    if (!box) return;
+    if (t.tagName === 'SELECT' && t.value) Array.prototype.forEach.call(box.querySelectorAll('input[type=radio]'), function (r) { r.checked = false; });
+    if (t.type === 'radio') { var s = box.querySelector('select'); if (s) s.value = ''; }
+  });
+
   if (!cfg.poll || !cfg.counts) return;
 
   /* ---------- typing protection: never reload over a half-filled form ---------- */
