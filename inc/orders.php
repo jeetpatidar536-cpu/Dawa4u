@@ -156,8 +156,8 @@ add_action( 'woocommerce_order_status_changed', function ( $order_id, $from, $to
 			d4u_mail_pharmacy_once( $order );
 			break;
 		case 'd4u-request':
-			d4u_mail_customer( $order, 'We got your prescription', 'Your prescription is with a pharmacist',
-				'<p>A licensed pharmacist will read it and add your medicines. We will email you the list and the price, and you pay only after that.</p>' );
+			d4u_mail_customer( $order, 'We got your prescription', 'Your prescription went to pharmacies near you',
+				'<p>The pharmacies near you will read it and each send their price. We email you when prices come in — the best price is shown first, and you pay only after you choose.</p>' );
 			d4u_mail( get_option( 'admin_email' ), 'New prescription #' . $no, 'New prescription', '<p>A customer sent a prescription (PIN ' . esc_html( d4u_order_pin( $order ) ) . ').</p><p><a href="' . esc_url( $order->get_edit_order_url() ) . '">Open order #' . esc_html( $no ) . '</a></p>' );
 			d4u_mail_pharmacy_once( $order );
 			break;
@@ -267,12 +267,6 @@ add_action( 'woocommerce_process_shop_order_meta', function ( $order_id ) {
 	$ph = isset( $_POST['d4u_pharmacy'] ) ? absint( $_POST['d4u_pharmacy'] ) : 0;
 	if ( $ph !== (int) $order->get_meta( '_d4u_pharmacy' ) ) {
 		d4u_release_stock( $order );
-		if ( function_exists( 'd4u_svc_on' ) && d4u_svc_on() ) {
-			d4u_svc_call( 'POST', '/v1/stock/release', array( 'order' => (string) $order->get_id() ), 0.8 );
-			if ( $ph ) {
-				d4u_svc_hold( $order, array( array( 'id' => $ph ) ), d4u_order_need( $order ) );
-			}
-		}
 		$order->update_meta_data( '_d4u_pharmacy', $ph );
 		if ( $ph && $order->has_status( array( 'pending', 'on-hold', 'd4u-rx', 'processing', 'd4u-request' ) ) && d4u_lock( 'route' ) ) {
 			d4u_reserve_stock( $order, $ph );
@@ -352,14 +346,18 @@ add_action( 'woocommerce_order_details_before_order_table', function ( $order ) 
 	$pay = false;
 	switch ( $s ) {
 		case 'd4u-request':
-			$msg = 'A licensed pharmacist is reading your prescription. We will email you the medicines and the price — you pay only after that.';
+			if ( function_exists( 'd4u_is_quote' ) && d4u_is_quote( $order ) ) {
+				echo d4u_quote_customer_html( $order ); // phpcs:ignore -- escaped inside
+			} else {
+				$msg = 'A licensed pharmacist is reading your prescription. We will email you the medicines and the price — you pay only after that.';
+			}
 			break;
 		case 'd4u-rx':
 			$msg = 'A licensed pharmacist is checking your prescription. Your order is packed as soon as it is approved.';
 			break;
 		case 'pending':
 			if ( 'approved' === $order->get_meta( '_d4u_rx_state' ) && $order->get_item_count() ) {
-				$msg = 'Your pharmacist added your medicines. Check the list below, then pay to get them delivered.';
+				$msg = function_exists( 'd4u_is_quote' ) && d4u_is_quote( $order ) ? 'You chose ' . d4u_partner_name( $order->get_meta( '_d4u_pharmacy' ) ) . '. Check the list below, then pay to get your medicines delivered.' : 'Your pharmacist added your medicines. Check the list below, then pay to get them delivered.';
 				$pay = true;
 			} elseif ( $order->needs_payment() && 'cod' !== $order->get_payment_method() && $order->get_item_count() ) {
 				$msg = 'Your payment didn’t finish, so this order is waiting. Try paying again with the button below. If money already left your account, write to us from Help and we’ll sort it out.';
@@ -386,7 +384,9 @@ add_action( 'woocommerce_order_details_before_order_table', function ( $order ) 
 			}
 			break;
 		case 'cancelled':
-			if ( 'rejected' === $order->get_meta( '_d4u_rx_state' ) ) {
+			if ( 'declined' === $order->get_meta( '_d4u_rx_state' ) ) {
+				$msg = 'You cancelled this request — nothing was charged. You can send your prescription again any time.';
+			} elseif ( 'rejected' === $order->get_meta( '_d4u_rx_state' ) ) {
 				$msg = 'The pharmacist could not accept the prescription' . ( $order->get_meta( '_d4u_rx_reason' ) ? ': ' . $order->get_meta( '_d4u_rx_reason' ) : '' ) . '. If you paid online, the money goes back to the card, UPI or bank account you paid with — banks can take up to 7 working days.';
 			}
 			break;

@@ -287,6 +287,9 @@ function d4u_ph_requests( $reqs ) {
 
 /** One prescription the customer sent on its own: the pharmacist adds the medicines, or rejects it. */
 function d4u_ph_request_card( $o ) {
+	if ( function_exists( 'd4u_is_quote' ) && d4u_is_quote( $o ) ) {
+		return d4u_quote_card( $o );
+	}
 	$out  = '<article class="d4u-card d4u-order">';
 	$out .= '<header><strong>#' . esc_html( $o->get_order_number() ) . '</strong><span class="d4u-small">' . esc_html( d4u_ago( $o ) ) . '</span></header>';
 	$out .= '<p>' . esc_html( $o->get_billing_first_name() ) . ' · <a href="tel:' . esc_attr( preg_replace( '/[^0-9+]/', '', $o->get_billing_phone() ) ) . '">' . esc_html( $o->get_billing_phone() ) . '</a><br><span class="d4u-small">' . esc_html( d4u_order_address( $o ) ) . '</span></p>';
@@ -463,19 +466,6 @@ function d4u_ph_pass( $order, $uid, $reason = '' ) {
 	$reason   = substr( trim( (string) $reason ), 0, 200 );
 	$list     = d4u_rank_pharmacies( d4u_order_pin( $order ), d4u_order_need( $order ), $passed );
 	$next     = $list ? (int) $list[0]['id'] : 0;
-	if ( function_exists( 'd4u_svc_on' ) && d4u_svc_on() ) {
-		d4u_svc_call( 'POST', '/v1/stock/release', array( 'order' => (string) $order->get_id() ), 0.8 );
-		$pick = $list ? d4u_svc_hold( $order, $list, d4u_order_need( $order ) ) : null;
-		if ( $pick ) {
-			foreach ( $list as $i => $row ) {
-				if ( (int) $row['id'] === $pick ) {
-					$list = array( $row );
-					$next = $pick;
-					break;
-				}
-			}
-		}
-	}
 	$order->update_meta_data( '_d4u_passed', $passed );
 	$order->add_order_note( d4u_partner_name( $uid ) . ' doesn’t have it' . ( '' !== $reason ? ' (' . $reason . ')' : '' ) . '. ' . ( $next ? 'Sent to ' . d4u_partner_name( $next ) . ' — ' . d4u_stock_words( $list[0]['stock'] ) . '.' : 'No other pharmacy left for PIN ' . d4u_order_pin( $order ) . '.' ) );
 	if ( $next ) {

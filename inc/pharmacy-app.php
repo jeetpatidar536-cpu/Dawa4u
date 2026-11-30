@@ -33,7 +33,11 @@ function d4u_ph_query( $uid, $statuses, $args = array() ) {
 	), $args );
 	$mq = isset( $q['meta_query'] ) ? $q['meta_query'] : array(); // phpcs:ignore
 	if ( ! d4u_is_boss( $uid ) ) {
-		$mq[] = array( 'key' => '_d4u_pharmacy', 'value' => (string) (int) $uid );
+		$mine = array( 'key' => '_d4u_pharmacy', 'value' => (string) (int) $uid );
+		if ( in_array( 'd4u-request', (array) $statuses, true ) ) { // prescriptions this pharmacy was asked to price
+			$mine = array( 'relation' => 'OR', $mine, array( 'key' => '_d4u_quote_ph', 'value' => (string) (int) $uid ) );
+		}
+		$mq[] = $mine;
 	}
 	if ( $mq ) {
 		$q['meta_query'] = $mq; // phpcs:ignore
@@ -45,6 +49,9 @@ function d4u_ph_counts( $uid ) {
 	$c = array();
 	foreach ( array( 'rx' => 'd4u-rx', 'pack' => 'processing', 'requests' => 'd4u-request', 'rider' => array( 'd4u-ready', 'd4u-out' ) ) as $k => $st ) {
 		$c[ $k ] = count( d4u_ph_query( $uid, $st, array( 'return' => 'ids' ) ) );
+	}
+	if ( ! d4u_is_boss( $uid ) && function_exists( 'd4u_quote_waiting' ) ) { // price already sent: nothing to do until the customer chooses
+		$c['requests'] = count( d4u_ph_query( $uid, 'd4u-request', array( 'return' => 'ids', 'meta_query' => array( array( 'key' => '_d4u_pharmacy', 'value' => (string) (int) $uid ) ) ) ) ) + d4u_quote_waiting( $uid ); // phpcs:ignore
 	}
 	$c['action'] = $c['rx'] + $c['pack'] + $c['requests'];
 	return $c;
@@ -303,7 +310,13 @@ function d4u_ph_view_home( $uid, $boss, $count ) {
 
 	$next = array_merge(
 		d4u_ph_query( $uid, 'd4u-rx', array( 'limit' => 6 ) ),
-		d4u_ph_query( $uid, 'd4u-request', array( 'limit' => 6 ) ),
+		array_filter( d4u_ph_query( $uid, 'd4u-request', array( 'limit' => 6 ) ), function ( $o ) use ( $uid, $boss ) {
+			if ( $boss || ! function_exists( 'd4u_is_quote' ) || ! d4u_is_quote( $o ) ) {
+				return true;
+			}
+			$q = d4u_quotes( $o );
+			return isset( $q[ $uid ] ) && 'asked' === $q[ $uid ]['state']; // price already sent: nothing to do
+		} ),
 		d4u_ph_query( $uid, 'processing', array( 'limit' => 6 ) )
 	);
 	usort( $next, function ( $a, $b ) {
@@ -315,7 +328,7 @@ function d4u_ph_view_home( $uid, $boss, $count ) {
 	}
 	$what = array(
 		'd4u-rx'      => array( 'Check prescription', 'rx' ),
-		'd4u-request' => array( 'Add medicines', 'requests' ),
+		'd4u-request' => array( 'Send your price', 'requests' ),
 		'processing'  => array( 'Pack', 'pack' ),
 	);
 	$out .= '<div class="d4p-list">';
@@ -361,7 +374,7 @@ function d4u_ph_view_pack( $uid ) {
 
 function d4u_ph_view_requests( $uid ) {
 	$orders = d4u_ph_query( $uid, 'd4u-request' );
-	$out    = d4u_ph_view_head( 'Prescription requests', 'Customers who sent only a prescription. Read it, choose the medicines and send — the customer gets an email with the price, pays, and the order comes to “To pack”.' );
+	$out    = d4u_ph_view_head( 'Prescription requests', 'Customers who sent only a prescription. It goes to the pharmacies near them: read it, add the medicines and your price. The customer sees every price, best first — if they choose yours and pay, it comes to “To pack”.' );
 	if ( ! $orders ) {
 		return $out . d4u_ph_empty( 'requests', 'No prescription requests', 'Prescriptions sent from the Upload prescription page will appear here.' );
 	}

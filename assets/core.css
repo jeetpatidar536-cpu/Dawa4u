@@ -216,3 +216,26 @@ html.d4u-app .d4u-otp--web { display: none !important; }
 .d4u-otp-checkout summary { cursor: pointer; min-height: 30px; }
 .d4u-otp-checkout[open] summary { margin-bottom: 12px; }
 .d4u-otp-checkout .d4u-otp__title { display: none; }
+
+/* ---------- prescription prices from nearby pharmacies (inc/quotes.php) ---------- */
+.d4u-quotes { margin: 14px 0 6px; }
+.d4u-quotes__h { margin: 0 0 4px; }
+.d4u-quote { position: relative; margin: 12px 0; padding: 16px 18px; border: 1px solid var(--line, #e5e7eb); border-radius: 16px; background: var(--card, #fff); color: var(--ink, #1d2a17); }
+.d4u-quote strong, .d4u-quote__lines span { color: inherit; }
+.d4u-quote.is-best { border: 2px solid var(--gold, #c9a43c); box-shadow: 0 6px 18px rgba(201, 164, 60, .18); }
+.d4u-quote header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.d4u-quote__best { padding: 3px 12px; border-radius: 999px; background: var(--gold, #c9a43c); color: var(--on-gold, #1e1a08); font-weight: 700; font-size: 13px; white-space: nowrap; }
+.d4u-quote__lines { list-style: none; margin: 0 0 10px; padding: 0; }
+.d4u-quote__lines li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line, #e5e7eb); }
+.d4u-quote__lines s { opacity: .6; margin-right: 4px; }
+.d4u-quote__total { font-weight: 800; font-size: 17px; border-bottom: 0 !important; padding-top: 8px !important; }
+.d4u-quote__save { margin: 0 0 10px; color: var(--em-text, #1f5216); font-weight: 700; }
+.d4u-quote .button { min-height: 46px; }
+.d4u-quotes__none { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line, #e5e7eb); }
+.d4u-quotes__none p { margin: 0 0 6px; }
+.d4u-quote__mine { padding: 10px 14px; border-radius: 12px; background: var(--hot, #fdf6e3); color: var(--ink, #1d2a17); }
+.d4u-quotes__none .button { color: var(--ink, #1d2a17); background: transparent; border: 1.5px solid var(--outline, #b9c7b3); }
+.d4u-qrow { display: grid; grid-template-columns: minmax(0, 1fr) 70px 120px; gap: 8px; margin-bottom: 8px; align-items: center; }
+.d4u-qrow--head { margin-bottom: 4px; }
+.d4u-qrow select, .d4u-qrow input { min-height: 42px; width: 100%; }
+@media (max-width: 520px) { .d4u-qrow { grid-template-columns: minmax(0, 1fr) 56px 90px; } }

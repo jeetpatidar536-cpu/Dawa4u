@@ -128,7 +128,7 @@ add_action( 'template_redirect', function () {
 	if ( ! wp_verify_nonce( $nonce, 'd4u_' . $action ) ) {
 		d4u_back( 'This page was open too long. Please try again.', 'error' );
 	}
-	$allowed = array( 'login', 'register_pharmacy', 'register_rider', 'resend', 'contact', 'rx_request', 'ph_open', 'ph_profile', 'ph_rx', 'ph_packed', 'ph_fill', 'ph_key', 'ph_hook', 'ph_stock', 'ph_codes', 'ph_pass', 'rd_online', 'rd_profile', 'rd_take', 'rd_picked', 'rd_delivered' );
+	$allowed = array( 'login', 'register_pharmacy', 'register_rider', 'resend', 'contact', 'rx_request', 'rx_choose', 'rx_decline', 'ph_quote', 'ph_open', 'ph_profile', 'ph_rx', 'ph_packed', 'ph_fill', 'ph_key', 'ph_hook', 'ph_stock', 'ph_codes', 'ph_pass', 'rd_online', 'rd_profile', 'rd_take', 'rd_picked', 'rd_delivered' );
 	$fn      = 'd4u_do_' . $action;
 	if ( in_array( $action, $allowed, true ) && function_exists( $fn ) ) {
 		call_user_func( $fn );
@@ -542,14 +542,15 @@ function d4u_do_rx_request() {
 	$order->update_meta_data( '_d4u_rx_files', $files );
 	$order->update_meta_data( '_d4u_rx_state', 'pending' );
 	$order->update_meta_data( '_d4u_rx_request', 'yes' );
-	d4u_prepare_order( $order );
+	d4u_quote_prepare( $order ); // goes to the pharmacies near the customer, who send their prices
 	$order->save();
 	$order->update_status( 'd4u-request', 'Prescription sent by the customer.' );
+	d4u_quote_mail_pharmacies( $order );
 
 	foreach ( array( 'billing_phone' => $phone, 'billing_address_1' => $a1, 'billing_address_2' => $a2, 'billing_city' => $city, 'billing_state' => $state, 'billing_postcode' => $pin, 'billing_country' => 'IN' ) as $k => $v ) {
 		if ( ! get_user_meta( $uid, $k, true ) ) {
 			update_user_meta( $uid, $k, $v );
 		}
 	}
-	d4u_back( 'Sent! A pharmacist will read your prescription and email you the medicines and price. You can follow it here.', 'ok', $order->get_view_order_url() );
+	d4u_back( 'Sent to the pharmacies near you! Each one sends its price — you get an email, see the best price first and choose. You pay only after you choose.', 'ok', $order->get_view_order_url() );
 }
