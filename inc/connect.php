@@ -35,17 +35,16 @@ function d4u_stock_save( $uid, $stock, $source ) {
 
 /** Medicines customers can order: [ sku => WC_Product ] (no dawaPass). */
 function d4u_sellable_products() {
-	static $list = null;
-	if ( null !== $list ) {
-		return $list;
+	if ( isset( $GLOBALS['d4u_sellable'] ) ) {
+		return $GLOBALS['d4u_sellable'];
 	}
 	$list = array();
-	foreach ( wc_get_products( array( 'status' => 'publish', 'limit' => 1000, 'orderby' => 'title', 'order' => 'ASC' ) ) as $p ) {
+	foreach ( wc_get_products( array( 'status' => 'publish', 'limit' => -1, 'orderby' => 'title', 'order' => 'ASC' ) ) as $p ) {
 		if ( $p->get_sku() && ! d4u_is_pass_product( $p->get_id() ) ) {
 			$list[ $p->get_sku() ] = $p;
 		}
 	}
-	return $list;
+	return $GLOBALS['d4u_sellable'] = $list; // phpcs:ignore -- reset by d4u_codes_catalog_reset() when AI adds a medicine
 }
 
 /** Words that billing software adds to names ("DOLO 650 TAB 15'S") and that we leave out when matching. */
@@ -902,10 +901,12 @@ function d4u_do_ph_stock() {
 		d4u_back( $c->get_error_message(), 'error' );
 	}
 	$msg = sprintf( 'Read %s items from your file. %s are linked to dawa4u medicines and used for orders.', number_format_i18n( $c['items'] ), number_format_i18n( $c['linked'] ) );
-	if ( $c['check'] ) {
+	if ( ! empty( $c['queue'] ) ) {
+		$msg .= sprintf( ' AI is converting the other %s lines now — nothing for you to do, they go live in a few minutes (new medicines are added to dawa4u).', number_format_i18n( $c['queue'] ) );
+	} elseif ( $c['check'] ) {
 		$msg .= sprintf( ' %s look like dawa4u medicines — check them once in Item codes.', number_format_i18n( $c['check'] ) );
 	}
-	d4u_back( $msg, $c['linked'] || $c['check'] ? 'ok' : 'error' );
+	d4u_back( $msg, $c['linked'] || $c['check'] || ! empty( $c['queue'] ) ? 'ok' : 'error' );
 }
 
 /* ------------------------------------------------------------------ the "Billing software" screen */

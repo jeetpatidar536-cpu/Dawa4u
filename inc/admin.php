@@ -89,6 +89,9 @@ function d4u_admin_page() {
 	if ( function_exists( 'd4u_svc_settings_html' ) ) {
 		echo d4u_svc_settings_html(); // phpcs:ignore -- built with esc_* inside
 	}
+	if ( function_exists( 'd4u_ai_settings_html' ) ) {
+		echo d4u_ai_settings_html(); // phpcs:ignore -- built with esc_* inside
+	}
 	if ( function_exists( 'd4u_otp_settings_html' ) ) {
 		echo d4u_otp_settings_html(); // phpcs:ignore -- built with esc_* inside
 	}

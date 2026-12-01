@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'D4U_CODES_DB', '1' );
+define( 'D4U_CODES_DB', '2' );
 define( 'D4U_CODES_GOOD', 0.85 ); // "Good match" label and "Accept all good matches"
 define( 'D4U_CODES_MIN', 0.5 );   // weaker than this is not suggested at all
 
@@ -38,6 +38,8 @@ function d4u_codes_install() {
 		code varchar(100) NOT NULL DEFAULT '',
 		name varchar(255) NOT NULL DEFAULT '',
 		salt varchar(255) NOT NULL DEFAULT '',
+		pack varchar(100) NOT NULL DEFAULT '',
+		mrp decimal(10,2) NOT NULL DEFAULT 0,
 		qty int(11) NOT NULL DEFAULT 0,
 		batches longtext NULL,
 		sku varchar(100) NULL,
@@ -45,6 +47,7 @@ function d4u_codes_install() {
 		score float NOT NULL DEFAULT 0,
 		sugg text NULL,
 		seen bigint(20) NOT NULL DEFAULT 0,
+		ai varchar(10) NOT NULL DEFAULT '',
 		PRIMARY KEY  (id),
 		UNIQUE KEY ph_k (ph,k),
 		KEY ph_sku (ph,sku)
@@ -74,11 +77,13 @@ function d4u_codes_read( $rows ) {
 	$code_names = array( 'itemcode', 'dawa4ucode', 'sku', 'code', 'productcode', 'itemid', 'dawa4uitemcode', 'icode', 'itemno', 'productid', 'barcode' );
 	$name_names = array( 'itemname', 'medicine', 'medicinename', 'name', 'product', 'productname', 'item', 'description', 'itemdescription', 'particulars', 'drugname', 'brand', 'brandname' );
 	$salt_names = array( 'salt', 'saltname', 'composition', 'generic', 'genericname', 'content', 'contents', 'contains', 'molecule', 'drug' );
+	$mrp_names  = array( 'mrp', 'mrprs', 'mrpperunit', 'mrpperpack', 'mrprate', 'maxretailprice' );
+	$pack_names = array( 'pack', 'packing', 'packsize', 'unit', 'uom', 'packof' );
 	$qty_names  = array( 'stock', 'yourstock', 'qty', 'quantity', 'closingstock', 'closing', 'closingqty', 'balance', 'balqty', 'balanceqty', 'currentstock', 'stockqty', 'availableqty', 'available', 'clqty', 'clstock' );
 
 	$col = null;
 	foreach ( array_slice( $rows, 0, 25, true ) as $i => $r ) {
-		$c = array( 'code' => -1, 'name' => -1, 'salt' => -1, 'qty' => -1, 'batch' => -1, 'exp' => -1 );
+		$c = array( 'code' => -1, 'name' => -1, 'salt' => -1, 'qty' => -1, 'batch' => -1, 'exp' => -1, 'mrp' => -1, 'pack' => -1 );
 		foreach ( $r as $j => $cell ) {
 			$h = $norm( $cell );
 			if ( '' === $h ) {
@@ -88,6 +93,10 @@ function d4u_codes_read( $rows ) {
 				$c['batch'] = $j;
 			} elseif ( $c['exp'] < 0 && 0 === strpos( $h, 'exp' ) ) {
 				$c['exp'] = $j;
+			} elseif ( $c['mrp'] < 0 && in_array( $h, $mrp_names, true ) ) {
+				$c['mrp'] = $j;
+			} elseif ( $c['pack'] < 0 && in_array( $h, $pack_names, true ) ) {
+				$c['pack'] = $j;
 			} elseif ( $c['code'] < 0 && in_array( $h, $code_names, true ) ) {
 				$c['code'] = $j;
 			} elseif ( $c['name'] < 0 && in_array( $h, $name_names, true ) ) {
@@ -137,11 +146,15 @@ function d4u_codes_read( $rows ) {
 				'code'    => substr( $code, 0, 100 ),
 				'name'    => substr( '' !== $name ? $name : $code, 0, 255 ),
 				'salt'    => substr( $get( $r, 'salt' ), 0, 255 ),
+				'pack'    => substr( $get( $r, 'pack' ), 0, 100 ),
+				'mrp'     => 0,
 				'qty'     => 0,
 				'batches' => array(),
 			);
 		}
 		$items[ $k ]['qty']      += $qty;
+		$mrp                      = (float) preg_replace( '/[^0-9.]/', '', $get( $r, 'mrp' ) );
+		$items[ $k ]['mrp']       = max( $items[ $k ]['mrp'], $mrp ); // MRP of the newest batch is usually the highest
 		$items[ $k ]['batches'][] = array(
 			'n' => $get( $r, 'batch' ),
 			'e' => '' !== $get( $r, 'exp' ) ? d4u_parse_expiry( $get( $r, 'exp' ) ) : '',
@@ -215,8 +228,14 @@ function d4u_codes_word_in( $w, $list ) {
 }
 
 /** dawa4u medicines, prepared for matching. */
+/** Forget the prepared list (after AI adds a medicine). */
+function d4u_codes_catalog_reset() {
+	$GLOBALS['d4u_codes_cat'] = null;
+	unset( $GLOBALS['d4u_sellable'] );
+}
+
 function d4u_codes_catalog() {
-	static $cat = null;
+	$cat = isset( $GLOBALS['d4u_codes_cat'] ) ? $GLOBALS['d4u_codes_cat'] : null;
 	if ( null !== $cat ) {
 		return $cat;
 	}
@@ -244,6 +263,7 @@ function d4u_codes_catalog() {
 			unset( $cat['names'][ $key ] ); // two medicines with the same name: only a code can tell them apart
 		}
 	}
+	$GLOBALS['d4u_codes_cat'] = $cat;
 	return $cat;
 }
 
@@ -375,22 +395,33 @@ function d4u_codes_upload( $uid, $rows ) {
 	$t   = d4u_codes_table();
 	$vals = array();
 	foreach ( $items as $k => $it ) {
-		list( $sku, $how, $score, $sugg ) = d4u_codes_decide( $it, isset( $old[ $k ] ) ? $old[ $k ] : null );
+		$was = isset( $old[ $k ] ) ? $old[ $k ] : null;
+		list( $sku, $how, $score, $sugg ) = d4u_codes_decide( $it, $was );
+		$ai = '';
+		if ( null === $sku && $was && in_array( $was['how'], array( 'ai', 'new' ), true ) && '' !== (string) $was['sku'] ) {
+			list( $sku, $how ) = array( $was['sku'], $was['how'] ); // AI already linked it: keep, no new AI call
+		} elseif ( null === $sku && $it['qty'] > 0 && function_exists( 'd4u_ai_on' ) && d4u_ai_on() ) {
+			$seen_ai = d4u_ai_cache_get( $it['name'] );
+			$ai      = $seen_ai && ( 'other' === $seen_ai['kind'] || '' === $seen_ai['generic'] ) ? 'done' : 'queue'; // AI reads it in the background (once)
+		}
 		$vals[] = $wpdb->prepare(
-			'(%d, %s, %s, %s, %s, %d, %s, ' . ( null === $sku ? 'NULL' : '%s' ) . ', %s, %f, %s, %d)',
+			'(%d, %s, %s, %s, %s, %s, %f, %d, %s, ' . ( null === $sku ? 'NULL' : '%s' ) . ', %s, %f, %s, %d, %s)',
 			array_merge(
-				array( $uid, $k, $it['code'], $it['name'], $it['salt'], $it['qty'], wp_json_encode( $it['batches'] ) ),
+				array( $uid, $k, $it['code'], $it['name'], $it['salt'], $it['pack'], $it['mrp'], $it['qty'], wp_json_encode( $it['batches'] ) ),
 				null === $sku ? array() : array( $sku ),
-				array( $how, $score, $sugg ? wp_json_encode( $sugg ) : '', $now )
+				array( $how, $score, $sugg ? wp_json_encode( $sugg ) : '', $now, $ai )
 			)
 		);
 	}
 	foreach ( array_chunk( $vals, 300 ) as $chunk ) {
-		$wpdb->query( "INSERT INTO $t (ph, k, code, name, salt, qty, batches, sku, how, score, sugg, seen) VALUES " . implode( ',', $chunk ) . ' ON DUPLICATE KEY UPDATE code = VALUES(code), name = VALUES(name), salt = VALUES(salt), qty = VALUES(qty), batches = VALUES(batches), sku = VALUES(sku), how = VALUES(how), score = VALUES(score), sugg = VALUES(sugg), seen = VALUES(seen)' ); // phpcs:ignore
+		$wpdb->query( "INSERT INTO $t (ph, k, code, name, salt, pack, mrp, qty, batches, sku, how, score, sugg, seen, ai) VALUES " . implode( ',', $chunk ) . ' ON DUPLICATE KEY UPDATE code = VALUES(code), name = VALUES(name), salt = VALUES(salt), pack = VALUES(pack), mrp = VALUES(mrp), qty = VALUES(qty), batches = VALUES(batches), sku = VALUES(sku), how = VALUES(how), score = VALUES(score), sugg = VALUES(sugg), seen = VALUES(seen), ai = VALUES(ai)' ); // phpcs:ignore
 	}
 	update_user_meta( $uid, 'd4u_raw_at', $now );
 	update_user_meta( $uid, 'd4u_raw_count', count( $items ) );
 	d4u_codes_rebuild_stock( $uid );
+	if ( function_exists( 'd4u_ai_kick' ) ) {
+		d4u_ai_kick( $uid );
+	}
 	return d4u_codes_counts( $uid );
 }
 
@@ -419,13 +450,15 @@ function d4u_codes_counts( $uid ) {
 	global $wpdb;
 	$t  = d4u_codes_table();
 	$at = (int) get_user_meta( $uid, 'd4u_raw_at', true );
-	$r  = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS items, SUM(sku IS NOT NULL AND sku <> '') AS linked, SUM(sku IS NULL AND sugg <> '') AS chk FROM $t WHERE ph = %d AND seen = %d", $uid, $at ), ARRAY_A ); // phpcs:ignore
+	$r  = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS items, SUM(sku IS NOT NULL AND sku <> '') AS linked, SUM(sku IS NULL AND sugg <> '' AND ai <> 'queue') AS chk, SUM(ai = 'queue') AS q, SUM(how = 'new') AS added FROM $t WHERE ph = %d AND seen = %d", $uid, $at ), ARRAY_A ); // phpcs:ignore
 	$n  = array(
 		'items'  => (int) $r['items'],
 		'linked' => (int) $r['linked'],
 		'check'  => (int) $r['chk'],
+		'queue'  => (int) $r['q'],
+		'added'  => (int) $r['added'],
 	);
-	$n['none'] = max( 0, $n['items'] - $n['linked'] - $n['check'] );
+	$n['none'] = max( 0, $n['items'] - $n['linked'] - $n['check'] - $n['queue'] );
 	return $n;
 }
 
@@ -542,7 +575,14 @@ function d4u_ph_view_codes( $uid, $boss ) {
 	if ( $c['check'] ) {
 		$out .= '<span class="d4p-chip is-old"><span class="d4p-dot is-old"></span>' . esc_html( number_format_i18n( $c['check'] ) ) . ' to check</span>';
 	}
+	if ( $c['added'] ) {
+		$out .= '<span class="d4p-chip is-on"><span class="d4p-dot is-on"></span>' . esc_html( number_format_i18n( $c['added'] ) ) . ' new medicines added to dawa4u</span>';
+	}
 	$out .= '</div>';
+	if ( $c['queue'] ) {
+		$done = $c['items'] - $c['queue'];
+		$out .= '<div class="d4u-card d4p-ai-progress" data-d4p-stay><strong>AI is converting your stock</strong> — ' . esc_html( number_format_i18n( $c['queue'] ) ) . ' lines left. You don’t need to do anything; your stock goes live as it finishes. <progress max="' . (int) $c['items'] . '" value="' . (int) $done . '"></progress><meta http-equiv="refresh" content="20"></div>';
+	}
 
 	$out .= '<div class="d4u-card d4p-codes__get"><div><strong>Your products in dawa4u style</strong><p class="d4u-small d4p-mute">Your item code and name next to the dawa4u item code, medicine, pack, MRP and your stock. Import it into your billing software once, or keep it for reference.</p></div>';
 	$out .= '<a class="d4u-btn" href="' . esc_url( d4u_export_url( 'codes' ) ) . '">Download (CSV)</a></div>';
@@ -559,9 +599,9 @@ function d4u_ph_view_codes( $uid, $boss ) {
 	$out .= '</nav>';
 
 	$where = array(
-		'check'  => "seen = $at AND sku IS NULL AND sugg <> ''",
+		'check'  => "seen = $at AND sku IS NULL AND sugg <> '' AND ai <> 'queue'",
 		'linked' => "seen = $at AND sku IS NOT NULL AND sku <> ''",
-		'none'   => "seen = $at AND ( sku = '' OR ( sku IS NULL AND ( sugg = '' OR sugg IS NULL ) ) )",
+		'none'   => "seen = $at AND ai <> 'queue' AND ( sku = '' OR ( sku IS NULL AND ( sugg = '' OR sugg IS NULL ) ) )",
 	);
 	$order = array(
 		'check'  => 'score DESC, name ASC',
@@ -606,7 +646,7 @@ function d4u_ph_view_codes( $uid, $boss ) {
 	} else {
 		$out .= d4u_form_open( 'ph_codes', 'd4p-codes' ) . '<input type="hidden" name="op" value="save">';
 		$out .= '<div class="d4p-tablewrap"><table class="d4p-table d4p-codes__table"><thead><tr><th>Your code</th><th>Your item</th><th>Stock</th><th>' . ( 'linked' === $show ? 'dawa4u item code → medicine' : 'Link to dawa4u' ) . '</th><th></th></tr></thead><tbody>';
-		$how = array( 'you' => 'checked by you', 'code' => 'same code', 'name' => 'same name' );
+		$how = array( 'you' => 'checked by you', 'code' => 'same code', 'name' => 'same name', 'ai' => 'matched by AI', 'new' => 'new medicine added by AI' );
 		foreach ( $rows as $r ) {
 			$out .= '<tr><td><code>' . esc_html( '' !== $r['code'] ? $r['code'] : '—' ) . '</code></td><td>' . esc_html( $r['name'] ) . '</td><td>' . (int) $r['qty'] . '</td>';
 			if ( 'linked' === $show ) {
