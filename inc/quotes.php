@@ -282,6 +282,9 @@ function d4u_do_rx_choose() {
 		d4u_reserve_stock( $order, $ph );
 		d4u_unlock( 'route' );
 	}
+	if ( function_exists( 'd4u_svc_on' ) && d4u_svc_on() ) { // Redis hold on the VPS, same as catalogue orders
+		d4u_svc_hold( $order, array( array( 'id' => $ph ) ), d4u_order_need( $order ) );
+	}
 	$order->update_status( 'pending', 'Customer chose ' . d4u_partner_name( $ph ) . ' at ' . wp_strip_all_tags( wc_price( $order->get_total() ) ) . '. Waiting for payment.' );
 
 	d4u_mail( d4u_user_email( $ph ), 'The customer chose your price — #' . $order->get_order_number(), 'You got the order',
