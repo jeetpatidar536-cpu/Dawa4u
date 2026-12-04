@@ -5,6 +5,7 @@ From the WordPress server (signed with D4U_SECRET):
   POST /v1/stock/hold        hold the medicines at the best pharmacy that has them all (atomic, in Redis)
   GET  /v1/eta               usual delivery time for a PIN / location
   GET  /v1/forecast          next week's demand for a pharmacy's PIN codes
+  POST /v1/ai/generate       Gemini via Vertex AI with the VM's own Google sign-in (no API key)
 From browsers (short-lived tokens WordPress hands out):
   POST /v1/rider/location    a rider's GPS ping while delivering → Kafka
   GET  /v1/track/{order}     live "Arriving in 6 min" / "Arriving soon" for the customer
@@ -20,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from . import ai
 from .bus import make_bus
 from .common import rdb, settings, token_ok, verify
 
@@ -72,6 +74,16 @@ async def events(request: Request):
         await bus.publish(topic, payload, key=str(ev.get("key") or ""))
         n += 1
     return {"published": n}
+
+
+@app.post("/v1/ai/generate")
+async def ai_generate(request: Request):
+    body = await verify(request)
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        raise HTTPException(400, "body must be JSON")
+    return await ai.generate(http, data if isinstance(data, dict) else {})
 
 
 @app.post("/v1/stock/hold")
