@@ -179,7 +179,7 @@ function d4u_ph_app() {
 		$out .= '<div class="d4p-auth__brand">' . d4u_ph_logo( 46 ) . '<div><strong>dawa<b>4u</b></strong><span>Pharmacy partner</span></div></div>';
 		$out .= '<p class="d4p-auth__lead">Prescriptions to check, orders to pack and your sales — all in one place.</p>';
 		$out .= '<div class="d4u-dash">' . $html . '</div>';
-		$out .= '<p class="d4p-auth__foot"><a href="' . esc_url( home_url( '/' ) ) . '">← ' . esc_html( d4u_site_host() ) . '</a> · <button type="button" class="d4p-link d4p-theme">Light / dark</button></p>';
+		$out .= '<p class="d4p-auth__foot"><a href="' . esc_url( d4u_main_home() . '/' ) . '">← ' . esc_html( preg_replace( '#^https?://(www\.)?#', '', d4u_main_home() ) ) . '</a> · <button type="button" class="d4p-link d4p-theme">Light / dark</button></p>';
 		$out .= '</div></main>' . d4u_ph_script( array() ) . '</body></html>';
 		return $out;
 	}
