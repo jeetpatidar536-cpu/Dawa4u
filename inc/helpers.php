@@ -600,3 +600,9 @@ function d4u_back( $text = '', $type = 'ok', $url = '' ) {
 	wp_safe_redirect( $url );
 	exit;
 }
+
+/** This site's address without https:// or www (dawa4u.com, dawa4u.in …), for text shown to people. */
+function d4u_site_host() {
+	$h = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+	return preg_replace( '/^www\./', '', $h );
+}

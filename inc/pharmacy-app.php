@@ -179,7 +179,7 @@ function d4u_ph_app() {
 		$out .= '<div class="d4p-auth__brand">' . d4u_ph_logo( 46 ) . '<div><strong>dawa<b>4u</b></strong><span>Pharmacy partner</span></div></div>';
 		$out .= '<p class="d4p-auth__lead">Prescriptions to check, orders to pack and your sales — all in one place.</p>';
 		$out .= '<div class="d4u-dash">' . $html . '</div>';
-		$out .= '<p class="d4p-auth__foot"><a href="' . esc_url( home_url( '/' ) ) . '">← dawa4u.in</a> · <button type="button" class="d4p-link d4p-theme">Light / dark</button></p>';
+		$out .= '<p class="d4p-auth__foot"><a href="' . esc_url( home_url( '/' ) ) . '">← ' . esc_html( d4u_site_host() ) . '</a> · <button type="button" class="d4p-link d4p-theme">Light / dark</button></p>';
 		$out .= '</div></main>' . d4u_ph_script( array() ) . '</body></html>';
 		return $out;
 	}
@@ -215,7 +215,7 @@ function d4u_ph_app() {
 	}
 	$out .= '</nav><div class="d4p-side__foot">';
 	$out .= '<button type="button" class="d4p-sidebtn d4p-theme">' . d4u_ph_icon( 'theme' ) . '<span>Light / dark</span></button>';
-	$out .= '<a class="d4p-sidebtn" href="' . esc_url( home_url( '/' ) ) . '">' . d4u_ph_icon( 'site' ) . '<span>dawa4u.in</span></a>';
+	$out .= '<a class="d4p-sidebtn" href="' . esc_url( home_url( '/' ) ) . '">' . d4u_ph_icon( 'site' ) . '<span>' . esc_html( d4u_site_host() ) . '</span></a>';
 	$out .= '<a class="d4p-sidebtn" href="' . esc_url( wp_logout_url( d4u_ph_url() ) ) . '">' . d4u_ph_icon( 'logout' ) . '<span>Log out</span></a>';
 	$out .= '</div></aside>';
 

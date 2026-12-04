@@ -308,7 +308,7 @@ function d4u_svc_settings_html() {
 	}
 	if ( ! $fixed ) {
 		$out .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'd4u_svc', '_wpnonce', true, false ) . '<input type="hidden" name="action" value="d4u_svc">';
-		$out .= '<p><label>Gateway address <input name="url" type="url" class="regular-text" placeholder="https://api.dawa4u.in" value="' . esc_attr( $url ) . '"></label></p>';
+		$out .= '<p><label>Gateway address <input name="url" type="url" class="regular-text" placeholder="https://api.' . esc_attr( d4u_site_host() ) . '" value="' . esc_attr( $url ) . '"></label></p>';
 		$out .= '<p>' . ( get_option( 'd4u_svc_secret' ) ? 'Shared secret is set. ' : '' ) . '<label><input type="checkbox" name="new_secret" value="1"> Make a new shared secret</label> <span class="description">Shown once — put it in the services’ <code>D4U_SECRET</code>.</span></p>';
 		$out .= get_submit_button( 'Save services', 'secondary' ) . '</form>';
 		$new = get_transient( 'd4u_svc_newsecret' );

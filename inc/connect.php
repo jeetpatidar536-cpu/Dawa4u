@@ -1023,7 +1023,7 @@ function d4u_ph_view_connect( $uid, $boss ) {
 	$out .= '</div></section>';
 
 	/* WAY 2 — automatic link through the software company. */
-	$msg  = "Hello,\n\nWe sell on dawa4u (dawa4u.in), an online medicine delivery service. Please connect our billing software to dawa4u so orders come in and our stock goes out by itself.\n\n";
+	$msg  = "Hello,\n\nWe sell on dawa4u (" . d4u_site_host() . "), an online medicine delivery service. Please connect our billing software to dawa4u so orders come in and our stock goes out by itself.\n\n";
 	$msg .= 'Address: ' . $base . "\n";
 	$msg .= 'API key: ' . ( $new ? $new : '(we will send it separately)' ) . "\n";
 	$msg .= "Send the key in the X-Dawa4u-Key header. JSON. Main requests:\n";

@@ -261,7 +261,7 @@ function d4u_otp_gate( WP_REST_Request $req ) {
 		return d4u_otp_err( 'Log in with your mobile number is not available right now. Please use your email.', 503 );
 	}
 	if ( ! d4u_otp_same_site( $req ) ) {
-		return d4u_otp_err( 'Please open dawa4u.in and try again.', 403 );
+		return d4u_otp_err( 'Please open ' . d4u_site_host() . ' and try again.', 403 );
 	}
 	if ( d4u_otp_web_only() && d4u_otp_from_app() ) {
 		return d4u_otp_err( 'Please log in with your email in the app.', 403 );
