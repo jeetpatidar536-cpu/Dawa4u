@@ -530,8 +530,66 @@ function d4u_do_ph_codes() {
 			$n += (int) $wpdb->update( $t, array( 'sku' => $sku, 'how' => 'you' ), array( 'id' => absint( $id ), 'ph' => $uid ) );
 		}
 	}
+	// Medicines the AI added (from Google or the file): the pharmacy can fix the name, MRP and prescription flag.
+	foreach ( isset( $_POST['e'] ) ? (array) wp_unslash( $_POST['e'] ) : array() as $id => $e ) { // phpcs:ignore
+		$sku = (string) $wpdb->get_var( $wpdb->prepare( "SELECT sku FROM $t WHERE id = %d AND ph = %d", absint( $id ), $uid ) ); // phpcs:ignore -- only items in this pharmacy's own file
+		$n  += d4u_codes_fix_added( $sku, (array) $e, $uid ) ? 1 : 0;
+	}
 	d4u_codes_rebuild_stock( $uid );
 	d4u_back( $n ? sprintf( _n( 'Saved %d item. Next time it converts by itself.', 'Saved %d items. Next time they convert by themselves.', $n ), $n ) : 'Nothing changed — choose a dawa4u medicine for an item first.', $n ? 'ok' : 'error' );
+}
+
+/** Save a pharmacy's fix to a medicine the AI added. Their MRP wins over a Google price from then on. */
+function d4u_codes_fix_added( $sku, $e, $uid ) {
+	$id = $sku ? wc_get_product_id_by_sku( $sku ) : 0;
+	$p  = $id ? wc_get_product( $id ) : null;
+	if ( ! $p || ! $p->get_meta( '_d4u_ai_added' ) ) {
+		return false; // only medicines the AI added; dawa4u's own list is changed by the dawa4u team
+	}
+	$changed = false;
+	$name    = isset( $e['name'] ) ? trim( sanitize_text_field( (string) $e['name'] ) ) : '';
+	if ( '' !== $name && $name !== $p->get_name() && strlen( $name ) <= 150 ) {
+		$p->set_name( $name );
+		$changed = true;
+	}
+	$mrp = isset( $e['mrp'] ) && is_numeric( $e['mrp'] ) ? round( (float) $e['mrp'], 2 ) : 0;
+	if ( $mrp >= 1 && $mrp <= 200000 && abs( $mrp - (float) $p->get_regular_price() ) > 0.001 ) {
+		$p->set_regular_price( (string) $mrp );
+		$p->update_meta_data( '_d4u_mrp_src', 'you' );
+		if ( 'draft' === $p->get_status() ) {
+			$p->set_status( 'publish' );
+		}
+		$changed = true;
+	}
+	$rx = ! empty( $e['rx'] ) ? 'yes' : 'no';
+	if ( isset( $e['seen'] ) && $rx !== ( 'no' === $p->get_meta( '_d4u_rx' ) ? 'no' : 'yes' ) ) {
+		$p->update_meta_data( '_d4u_rx', $rx );
+		$changed = true;
+	}
+	if ( $changed ) {
+		$p->update_meta_data( '_d4u_fixed_by', (int) $uid );
+		$p->update_meta_data( '_d4u_fixed_at', time() );
+		$p->save();
+		d4u_codes_catalog_reset();
+	}
+	return $changed;
+}
+
+/** The small "fix it" fields under a medicine the AI added. */
+function d4u_codes_fix_fields( $row_id, $sku ) {
+	$id = $sku ? wc_get_product_id_by_sku( $sku ) : 0;
+	$p  = $id ? wc_get_product( $id ) : null;
+	if ( ! $p || ! $p->get_meta( '_d4u_ai_added' ) ) {
+		return '';
+	}
+	$src  = (string) $p->get_meta( '_d4u_mrp_src' );
+	$from = array( 'web' => 'MRP found on Google — please check', 'file' => 'MRP from a stock file', 'you' => 'MRP set by a pharmacy' );
+	$f    = 'e[' . (int) $row_id . ']';
+	$out  = '<details class="d4p-codes__fix"' . ( 'web' === $src || 'draft' === $p->get_status() ? ' open' : '' ) . '><summary class="d4u-small">Added by AI' . ( isset( $from[ $src ] ) ? ' · ' . esc_html( $from[ $src ] ) : ( 'draft' === $p->get_status() ? ' · no MRP yet, hidden from customers' : '' ) ) . ' — change it</summary>';
+	$out .= '<label class="d4u-small">Name <input name="' . $f . '[name]" value="' . esc_attr( $p->get_name() ) . '" maxlength="150"></label> ';
+	$out .= '<label class="d4u-small">MRP ₹ <input name="' . $f . '[mrp]" type="number" min="1" max="200000" step="0.01" value="' . esc_attr( $p->get_regular_price() ) . '" style="width:7em"></label> ';
+	$out .= '<input type="hidden" name="' . $f . '[seen]" value="1"><label class="d4u-small"><input type="checkbox" name="' . $f . '[rx]" value="1"' . checked( 'no' !== $p->get_meta( '_d4u_rx' ), true, false ) . '> Needs prescription</label>';
+	return $out . '</details>';
 }
 
 /* ------------------------------------------------------------------ "Item codes" screen */
@@ -650,7 +708,7 @@ function d4u_ph_view_codes( $uid, $boss ) {
 		foreach ( $rows as $r ) {
 			$out .= '<tr><td><code>' . esc_html( '' !== $r['code'] ? $r['code'] : '—' ) . '</code></td><td>' . esc_html( $r['name'] ) . '</td><td>' . (int) $r['qty'] . '</td>';
 			if ( 'linked' === $show ) {
-				$out .= '<td><code>' . esc_html( $r['sku'] ) . '</code> ' . esc_html( d4u_codes_med_label( $r['sku'] ) ) . ' <span class="d4p-mute d4u-small">· ' . esc_html( isset( $how[ $r['how'] ] ) ? $how[ $r['how'] ] : '' ) . '</span></td>';
+				$out .= '<td><code>' . esc_html( $r['sku'] ) . '</code> ' . esc_html( d4u_codes_med_label( $r['sku'] ) ) . ' <span class="d4p-mute d4u-small">· ' . esc_html( isset( $how[ $r['how'] ] ) ? $how[ $r['how'] ] : '' ) . '</span>' . d4u_codes_fix_fields( (int) $r['id'], $r['sku'] ) . '</td>';
 				$out .= '<td><select name="m[' . (int) $r['id'] . ']" class="d4p-codes__sel"><option value="">Keep</option><option value="__undo">Wrong — check again</option><option value="__none">Not on dawa4u</option></select></td>';
 			} else {
 				$out .= '<td>' . d4u_codes_select( (int) $r['id'] ) . '</td><td>' . ( '' === $r['sku'] ? '<span class="d4p-mute d4u-small">you said not on dawa4u</span>' : '' ) . '</td>';

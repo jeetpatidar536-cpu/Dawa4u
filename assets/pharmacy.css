@@ -271,3 +271,7 @@ body.d4p { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--sans)
 .d4p-codes__save { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 35%); z-index: 2; }
 .d4p-codes__table td { vertical-align: middle; }
 .d4p-codes__pages { margin-top: 12px; }
+.d4p-codes__fix { margin-top: 6px; }
+.d4p-codes__fix summary { cursor: pointer; color: var(--d4p-accent, #0f766e); }
+.d4p-codes__fix label { display: inline-flex; align-items: center; gap: 6px; margin: 6px 10px 0 0; }
+.d4p-codes__fix input[name$="[name]"] { min-width: 16em; }
