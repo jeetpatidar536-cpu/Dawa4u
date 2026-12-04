@@ -1,5 +1,5 @@
 // dawa4u Pharmacy — Windows desktop app.
-// Opens the live pharmacy dashboard (https://dawa4u.in/pharmacy-dashboard/), so it is always the latest version
+// Opens the live pharmacy dashboard (https://dawa4u.com/pharmacy-dashboard/), so it is always the latest version
 // and talks to the same backend as the website. On top of the website it adds what a shop counter needs:
 //   - a Windows notification and a flashing taskbar button when a new order or prescription arrives
 //   - the order count on the taskbar icon's tooltip
@@ -9,8 +9,8 @@
 const { app, BrowserWindow, shell, Menu, Tray, Notification, session, nativeImage } = require('electron');
 const path = require('path');
 
-const HOME = 'https://dawa4u.in/pharmacy-dashboard/';
-const OWN = ['dawa4u.in', 'www.dawa4u.in'];
+const HOME = 'https://dawa4u.com/pharmacy-dashboard/';
+const OWN = ['dawa4u.com', 'www.dawa4u.com', 'dawa4u.in', 'www.dawa4u.in'];
 const isOwn = url => { try { const u = new URL(url); return u.protocol === 'https:' && OWN.includes(u.hostname); } catch { return false; } };
 const ICON = path.join(__dirname, 'build', 'icon.png');
 

@@ -4,10 +4,12 @@
   "webDir": "www",
   "appendUserAgent": "dawa4uApp/rider",
   "server": {
-    "url": "https://dawa4u.in/rider-dashboard/",
+    "url": "https://dawa4u.com/rider-dashboard/",
     "androidScheme": "https",
     "errorPath": "offline.html",
     "allowNavigation": [
+      "dawa4u.com",
+      "*.dawa4u.com",
       "dawa4u.in",
       "*.dawa4u.in"
     ]

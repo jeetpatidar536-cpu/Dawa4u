@@ -1,13 +1,13 @@
 # dawa4u apps
 
-All three apps open the live dawa4u website (WordPress + WooCommerce on dawa4u.in), so they always show the latest
+All three apps open the live dawa4u website (WordPress + WooCommerce on dawa4u.com), so they always show the latest
 version and use the same accounts, orders, payments and stock as the website. No separate backend to keep in sync.
 
 | App | Platform | Opens | Adds on top of the website |
 |---|---|---|---|
-| **dawa4u** (customer) | Android (`in.dawa4u.app`) | https://dawa4u.in/ | App layout with a bottom tab bar (Home, Medicines, Prescription, Orders, Account). The camera opens for prescription photos. UPI payment links open the customer's UPI app (GPay, PhonePe, Paytm), and Cashfree and bank pages stay inside the app so the customer comes back after paying. Back button works like a browser. |
-| **dawa4u Rider** | Android (`in.dawa4u.rider`) | https://dawa4u.in/rider-dashboard/ | Screen stays on while delivering. Live location goes to the customer when the services stack is on. "Call" opens the dialer and "Map" opens Google Maps. The rider is kept on the rider screens. |
-| **dawa4u Pharmacy** | Windows (`.exe`) | https://dawa4u.in/pharmacy-dashboard/ | Windows notification and flashing taskbar button when an order or prescription comes in. Keeps running in the tray when the window is closed. Starts with Windows. Downloads (orders CSV, stock template) open in their folder. |
+| **dawa4u** (customer) | Android (`in.dawa4u.app`) | https://dawa4u.com/ | App layout with a bottom tab bar (Home, Medicines, Prescription, Orders, Account). The camera opens for prescription photos. UPI payment links open the customer's UPI app (GPay, PhonePe, Paytm), and Cashfree and bank pages stay inside the app so the customer comes back after paying. Back button works like a browser. |
+| **dawa4u Rider** | Android (`in.dawa4u.rider`) | https://dawa4u.com/rider-dashboard/ | Screen stays on while delivering. Live location goes to the customer when the services stack is on. "Call" opens the dialer and "Map" opens Google Maps. The rider is kept on the rider screens. |
+| **dawa4u Pharmacy** | Windows (`.exe`) | https://dawa4u.com/pharmacy-dashboard/ | Windows notification and flashing taskbar button when an order or prescription comes in. Keeps running in the tray when the window is closed. Starts with Windows. Downloads (orders CSV, stock template) open in their folder. |
 
 The website notices the apps (`dawa4uApp/<name>` in the user agent) and switches to the app layout. See
 `wp-content/plugins/dawa4u-core/inc/app-mode.php` on the `wp-core` branch.

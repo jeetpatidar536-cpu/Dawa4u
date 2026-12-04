@@ -5,7 +5,7 @@ button{margin-top:20px;height:46px;padding:0 26px;border:0;border-radius:12px;ba
 <button onclick="go()">Try again now</button></div>
 <script>
 var to = new URLSearchParams(location.search).get('to');
-if (!to || !/^https:\/\/(www\.)?dawa4u\.in\//.test(to)) to = 'https://dawa4u.in/pharmacy-dashboard/';
+if (!to || !/^https:\/\/(www\.)?dawa4u\.(com|in)\//.test(to)) to = 'https://dawa4u.com/pharmacy-dashboard/';
 function go(){ location.href = to; }
 setInterval(function(){ if (navigator.onLine) go(); }, 15000);
 window.addEventListener('online', go);
