@@ -11,6 +11,9 @@ add_action( 'admin_menu', function () {
 	$pending = count( d4u_partners( 'd4u_pharmacy', 'pending' ) ) + count( d4u_partners( 'd4u_rider', 'pending' ) );
 	$badge   = $pending ? ' <span class="awaiting-mod">' . (int) $pending . '</span>' : '';
 	add_submenu_page( 'woocommerce', 'dawa4u partners', 'dawa4u partners' . $badge, 'manage_woocommerce', 'd4u-partners', 'd4u_admin_page' );
+	// The same pages under Tools too, so they are easy to find.
+	add_submenu_page( 'tools.php', 'dawa4u partners', 'dawa4u partners' . $badge, 'manage_woocommerce', 'admin.php?page=d4u-partners' );
+	add_submenu_page( 'tools.php', 'dawa4u zones', 'dawa4u zones', 'manage_woocommerce', 'admin.php?page=d4u-zones' );
 }, 60 );
 
 function d4u_admin_page() {
