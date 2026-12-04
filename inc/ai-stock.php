@@ -423,6 +423,14 @@ function d4u_ai_settings_html() {
 	$out .= '<tr><th>New medicines</th><td><label><input type="checkbox" name="add_new" value="yes"' . checked( $o['add_new'], 'yes', false ) . '> Add medicines dawa4u doesn’t have yet (price = MRP from the file; no MRP → saved as a draft)</label></td></tr>';
 	$out .= '<tr><th>Most AI calls a day</th><td><input name="daily" type="number" min="10" max="20000" class="small-text" value="' . (int) $o['daily'] . '"> <span class="description">Each call reads 25 lines.</span></td></tr>';
 	$out .= '</table>' . get_submit_button( 'Save AI settings', 'secondary' ) . '</form>';
+	if ( d4u_ai_on() ) {
+		$out .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'd4u_ai_test', '_wpnonce', true, false ) . '<input type="hidden" name="action" value="d4u_ai_test">' . get_submit_button( 'Test AI (reads 2 sample lines, changes nothing)', 'secondary', 'submit', false ) . '</form>';
+		$t = get_transient( 'd4u_ai_test_result' );
+		if ( $t ) {
+			delete_transient( 'd4u_ai_test_result' );
+			$out .= '<div style="margin-top:8px;padding:8px 12px;border-left:4px solid ' . ( $t['ok'] ? '#15803d' : '#b42318' ) . ';background:#fff"><strong>' . ( $t['ok'] ? 'AI works.' : 'AI test failed.' ) . '</strong><br>' . nl2br( esc_html( $t['text'] ) ) . '</div>';
+		}
+	}
 	$added = count( get_posts( array( 'post_type' => 'product', 'post_status' => array( 'publish', 'draft' ), 'meta_key' => '_d4u_ai_added', 'fields' => 'ids', 'numberposts' => -1 ) ) ); // phpcs:ignore
 	$out  .= '<p class="description">Medicines added by AI so far: ' . (int) $added . ' (Products → filter by SKU “d4u-g”). AI calls today: ' . (int) get_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ) ) . '.</p>';
 	$log   = (array) get_option( 'd4u_ai_log', array() );
@@ -465,5 +473,30 @@ add_action( 'admin_post_d4u_ai', function () {
 		}
 	}
 	wp_safe_redirect( admin_url( 'admin.php?page=d4u-partners&saved=ai#ai' ) );
+	exit;
+} );
+
+/** Admin: one small AI call on two sample lines, to check the key works. Saves nothing but the reading cache. */
+add_action( 'admin_post_d4u_ai_test', function () {
+	if ( ! current_user_can( 'manage_woocommerce' ) || ! check_admin_referer( 'd4u_ai_test' ) ) {
+		wp_die( 'Not allowed.' );
+	}
+	$rows = array(
+		array( 'id' => 'test-1', 'name' => "DOLO 650 TAB 15'S", 'salt' => '', 'pack' => '15' ),
+		array( 'id' => 'test-2', 'name' => 'PAN D CAP', 'salt' => '', 'pack' => '10' ),
+	);
+	$res = d4u_ai_read_lines( $rows );
+	if ( is_wp_error( $res ) ) {
+		$t = array( 'ok' => false, 'text' => $res->get_error_message() );
+	} else {
+		$lines = array();
+		foreach ( $rows as $r ) {
+			$a       = isset( $res[ $r['id'] ] ) ? $res[ $r['id'] ] : null;
+			$lines[] = $r['name'] . ' → ' . ( $a ? trim( ( $a['name'] ?? '' ) . ( ! empty( $a['generic'] ) ? ' (' . $a['generic'] . ')' : '' ) . ( isset( $a['rx'] ) ? ( $a['rx'] ? ' · needs prescription' : ' · OTC' ) : '' ) . ( ! empty( $a['match'] ) ? ' · matches ' . $a['match'] : '' ) ) : 'no answer' );
+		}
+		$t = array( 'ok' => true, 'text' => implode( "\n", $lines ) );
+	}
+	set_transient( 'd4u_ai_test_result', $t, 10 * MINUTE_IN_SECONDS );
+	wp_safe_redirect( admin_url( 'admin.php?page=d4u-partners#ai' ) );
 	exit;
 } );
