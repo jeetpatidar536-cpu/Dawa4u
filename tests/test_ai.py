@@ -18,3 +18,20 @@ def test_generate():
     asyncio.run(go())
     assert seen["url"] == "https://aiplatform.googleapis.com/v1/projects/proj-x/locations/global/publishers/google/models/gemini-3.6-flash:generateContent"
     assert seen["auth"] == "Bearer tok123" and seen["body"]["generationConfig"]["temperature"] == 0
+
+
+def test_search_and_json_fallback():
+    calls = []
+    def h(req: httpx.Request):
+        if req.url.host == "metadata.google.internal":
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 3599}) if req.url.path.endswith("/token") else httpx.Response(200, text="p")
+        b = json.loads(req.content); calls.append(b)
+        if "responseMimeType" in b["generationConfig"]:
+            return httpx.Response(400, json={"error": {"message": "json mode with tools unsupported"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+    async def go():
+        ai._tok["value"] = ""
+        async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
+            await ai.generate(c, {"system": "s", "user": "u", "search": True})
+    asyncio.run(go())
+    assert len(calls) == 2 and calls[0]["tools"] == [{"googleSearch": {}}] and "responseMimeType" not in calls[1]["generationConfig"]

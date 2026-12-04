@@ -58,15 +58,26 @@ async def generate(http: httpx.AsyncClient, data: dict) -> dict:
         raise HTTPException(400, "bad model name")
     host = "aiplatform.googleapis.com" if LOCATION == "global" else f"{LOCATION}-aiplatform.googleapis.com"
     url = f"https://{host}/v1/projects/{await _project_id(http)}/locations/{LOCATION}/publishers/google/models/{model}:generateContent"
+    search = bool(data.get("search"))
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
     }
-    try:
-        res = await http.post(url, json=body, headers={"Authorization": f"Bearer {await _token(http)}"}, timeout=90.0)
-    except httpx.HTTPError as e:
-        raise HTTPException(504, f"Vertex AI did not answer: {e.__class__.__name__}")
+    if search:
+        body["tools"] = [{"googleSearch": {}}]  # let Gemini look things up on Google Search
+
+    async def send(b: dict) -> httpx.Response:
+        try:
+            return await http.post(url, json=b, headers={"Authorization": f"Bearer {await _token(http)}"}, timeout=150.0)
+        except httpx.HTTPError as e:
+            raise HTTPException(504, f"Vertex AI did not answer: {e.__class__.__name__}")
+
+    res = await send(body)
+    if res.status_code == 400 and search:
+        # Some models refuse JSON mode together with Google Search: ask again without JSON mode (the prompt still asks for JSON).
+        body["generationConfig"].pop("responseMimeType", None)
+        res = await send(body)
     if res.status_code == 401:
         _tok["value"] = ""
     if res.status_code >= 400:
