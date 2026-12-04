@@ -215,7 +215,7 @@ function d4u_ph_app() {
 	}
 	$out .= '</nav><div class="d4p-side__foot">';
 	$out .= '<button type="button" class="d4p-sidebtn d4p-theme">' . d4u_ph_icon( 'theme' ) . '<span>Light / dark</span></button>';
-	$out .= '<a class="d4p-sidebtn" href="' . esc_url( home_url( '/' ) ) . '">' . d4u_ph_icon( 'site' ) . '<span>' . esc_html( d4u_site_host() ) . '</span></a>';
+	$out .= '<a class="d4p-sidebtn" href="' . esc_url( d4u_main_home() . '/' ) . '">' . d4u_ph_icon( 'site' ) . '<span>' . esc_html( preg_replace( '#^https?://(www\.)?#', '', d4u_main_home() ) ) . '</span></a>';
 	$out .= '<a class="d4p-sidebtn" href="' . esc_url( wp_logout_url( d4u_ph_url() ) ) . '">' . d4u_ph_icon( 'logout' ) . '<span>Log out</span></a>';
 	$out .= '</div></aside>';
 
