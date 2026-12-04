@@ -15,9 +15,15 @@ if ! swapon --show | grep -q /swapfile; then
   grep -q /swapfile /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
+# git is needed: Docker builds the services image straight from the GitHub repository.
+if ! command -v git >/dev/null 2>&1; then
+  apt-get update -y && apt-get install -y git ca-certificates curl
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
 fi
+systemctl enable --now docker
 
 mkdir -p /opt/dawa4u && cd /opt/dawa4u
 curl -fsSL https://raw.githubusercontent.com/jeetpatidar536-cpu/dawa4u/stack/deploy/hostinger-compose.yml -o compose.yml
