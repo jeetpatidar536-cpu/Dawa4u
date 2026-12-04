@@ -8,7 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /** Where the ordering apps live. Change this one line if the apps move. */
-define( 'DAWA4U_APPS', 'https://dawa4u.in/' ); // where the old apps lived — old links to them are pointed at the WordPress pages below
+define( 'DAWA4U_APPS', trailingslashit( home_url() ) ); // this site (dawa4u.com or dawa4u.in) — old app links are pointed at the WordPress pages below
 
 require_once __DIR__ . '/inc/medicines.php';
 
@@ -486,7 +486,7 @@ function dawa4u_setup_v2() {
 }
 add_action( 'init', 'dawa4u_setup_v2', 100 );
 
-/** Pages made before the apps moved to dawa4u.in still hold the old github.io links: point them here. */
+/** Pages made before the apps moved into WordPress still hold the old github.io links: point them here. */
 add_filter( 'the_content', function ( $html ) {
 	$html = str_replace( 'https://jeetpatidar536-cpu.github.io/Dawa4u/', DAWA4U_APPS, $html );
 	$map  = array(
