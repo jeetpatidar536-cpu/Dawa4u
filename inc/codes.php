@@ -267,6 +267,26 @@ function d4u_codes_catalog() {
 	return $cat;
 }
 
+/** Dosage form named in a text: injection, capsule, tablet, liquid, topical, drops, inhaler — or ''. */
+function d4u_codes_form( $text ) {
+	$w = strtolower( (string) $text ); // "INJ.", "1VIAL", "15CAP": letters next to digits or dots still count
+	$forms = array(
+		'injection' => 'inj|injection|vial|vials|amp|ampoule|ampule|infusion|prefilled',
+		'capsule'   => 'cap|caps|capsule|capsules',
+		'tablet'    => 'tab|tabs|tablet|tablets',
+		'liquid'    => 'syp|syrup|susp|suspension|liquid|solution|elixir',
+		'topical'   => 'cream|gel|oint|ointment|lotion',
+		'drops'     => 'drop|drops',
+		'inhaler'   => 'inhaler|rotacap|rotacaps|respule|respules',
+	);
+	foreach ( $forms as $f => $re ) {
+		if ( preg_match( '/(?<![a-z])(' . $re . ')(?![a-z])/', $w ) ) {
+			return $f;
+		}
+	}
+	return '';
+}
+
 /** Closest dawa4u medicines for one of their items: [ [sku, score], … ] best first. */
 function d4u_codes_suggest( $name, $salt ) {
 	$cat   = d4u_codes_catalog();
@@ -292,8 +312,13 @@ function d4u_codes_suggest( $name, $salt ) {
 			$variant = true;
 		}
 	}
-	$out = array();
+	$form = d4u_codes_form( $name );
+	$out  = array();
 	foreach ( $cat['items'] as $sku => $c ) {
+		$theirs_form = $form ? d4u_codes_form( $c['name'] . ' ' . $c['pack'] ) : '';
+		if ( $form && $theirs_form && $form !== $theirs_form ) {
+			continue; // "MOX 500 INJ" is not Amoxicillin 500 mg capsules
+		}
 		$hit = function ( $list ) use ( $words ) {
 			if ( ! $list ) {
 				return 0;
@@ -400,7 +425,8 @@ function d4u_codes_upload( $uid, $rows ) {
 		$ai = '';
 		if ( null === $sku && $was && in_array( $was['how'], array( 'ai', 'new' ), true ) && '' !== (string) $was['sku'] ) {
 			list( $sku, $how ) = array( $was['sku'], $was['how'] ); // AI already linked it: keep, no new AI call
-		} elseif ( null === $sku && $it['qty'] > 0 && function_exists( 'd4u_ai_on' ) && d4u_ai_on() ) {
+		} elseif ( null === $sku && function_exists( 'd4u_ai_on' ) && d4u_ai_on() ) { // every unsure line, zero stock too
+
 			$seen_ai = d4u_ai_cache_get( $it['name'] );
 			$ai      = $seen_ai && ( 'other' === $seen_ai['kind'] || '' === $seen_ai['generic'] ) ? 'done' : 'queue'; // AI reads it in the background (once)
 		}
@@ -450,7 +476,7 @@ function d4u_codes_counts( $uid ) {
 	global $wpdb;
 	$t  = d4u_codes_table();
 	$at = (int) get_user_meta( $uid, 'd4u_raw_at', true );
-	$r  = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS items, SUM(sku IS NOT NULL AND sku <> '') AS linked, SUM(sku IS NULL AND sugg <> '' AND ai <> 'queue') AS chk, SUM(ai = 'queue') AS q, SUM(how = 'new') AS added FROM $t WHERE ph = %d AND seen = %d", $uid, $at ), ARRAY_A ); // phpcs:ignore
+	$r  = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS items, SUM(sku IS NOT NULL AND sku <> '') AS linked, SUM(sku IS NULL AND sugg <> '') AS chk, SUM(ai = 'queue') AS q, SUM(how = 'new') AS added, SUM(sku = '' OR ( sku IS NULL AND ( sugg = '' OR sugg IS NULL ) AND ai <> 'queue' )) AS nn FROM $t WHERE ph = %d AND seen = %d", $uid, $at ), ARRAY_A ); // phpcs:ignore
 	$n  = array(
 		'items'  => (int) $r['items'],
 		'linked' => (int) $r['linked'],
@@ -458,7 +484,7 @@ function d4u_codes_counts( $uid ) {
 		'queue'  => (int) $r['q'],
 		'added'  => (int) $r['added'],
 	);
-	$n['none'] = max( 0, $n['items'] - $n['linked'] - $n['check'] - $n['queue'] );
+	$n['none'] = (int) $r['nn'];
 	return $n;
 }
 
@@ -504,7 +530,7 @@ function d4u_do_ph_codes() {
 			$r = $wpdb->get_row( $wpdb->prepare( "SELECT sugg FROM $t WHERE id = %d AND ph = %d AND sku IS NULL", $id, $uid ), ARRAY_A ); // phpcs:ignore
 			$s = $r ? json_decode( (string) $r['sugg'], true ) : null;
 			if ( $s && $s[0][1] >= D4U_CODES_GOOD && isset( $cat['items'][ $s[0][0] ] ) ) {
-				$n += (int) $wpdb->update( $t, array( 'sku' => $s[0][0], 'how' => 'you' ), array( 'id' => $id, 'ph' => $uid ) );
+				$n += (int) $wpdb->update( $t, array( 'sku' => $s[0][0], 'how' => 'you', 'ai' => 'done' ), array( 'id' => $id, 'ph' => $uid ) );
 			}
 		}
 	} else {
@@ -527,7 +553,7 @@ function d4u_do_ph_codes() {
 			if ( '' !== $sku && ! isset( $cat['items'][ $sku ] ) ) {
 				continue;
 			}
-			$n += (int) $wpdb->update( $t, array( 'sku' => $sku, 'how' => 'you' ), array( 'id' => absint( $id ), 'ph' => $uid ) );
+			$n += (int) $wpdb->update( $t, array( 'sku' => $sku, 'how' => 'you', 'ai' => 'done' ), array( 'id' => absint( $id ), 'ph' => $uid ) );
 		}
 	}
 	// Medicines the AI added (from Google or the file): the pharmacy can fix the name, MRP and prescription flag.
@@ -657,7 +683,7 @@ function d4u_ph_view_codes( $uid, $boss ) {
 	$out .= '</nav>';
 
 	$where = array(
-		'check'  => "seen = $at AND sku IS NULL AND sugg <> '' AND ai <> 'queue'",
+		'check'  => "seen = $at AND sku IS NULL AND sugg <> ''",
 		'linked' => "seen = $at AND sku IS NOT NULL AND sku <> ''",
 		'none'   => "seen = $at AND ai <> 'queue' AND ( sku = '' OR ( sku IS NULL AND ( sugg = '' OR sugg IS NULL ) ) )",
 	);
@@ -677,7 +703,7 @@ function d4u_ph_view_codes( $uid, $boss ) {
 	}
 
 	if ( 'check' === $show ) {
-		$out .= '<p class="d4u-small">These look like dawa4u medicines but we are not sure. Pick the right one — or “Not on dawa4u”. They are not used for orders until you check them. Look at the strength and pack.</p>';
+		$out .= '<p class="d4u-small">These look like dawa4u medicines but we are not sure. ' . ( function_exists( 'd4u_ai_on' ) && d4u_ai_on() ? 'The AI checks each one on Google and links it or adds it by itself — you don’t have to. If you want, pick the right one yourself; your choice always wins.' : 'Pick the right one — or “Not on dawa4u”. They are not used for orders until you check them. Look at the strength and pack.' ) . '</p>';
 		$good = array();
 		$out .= d4u_form_open( 'ph_codes', 'd4p-codes' ) . '<input type="hidden" name="op" value="save">';
 		foreach ( $rows as $r ) {
@@ -686,7 +712,7 @@ function d4u_ph_view_codes( $uid, $boss ) {
 			if ( $sugg && $sugg[0][1] >= D4U_CODES_GOOD ) {
 				$good[] = (int) $r['id'];
 			}
-			$out .= '<fieldset class="d4p-codes__item"><legend><strong>' . esc_html( $r['name'] ) . '</strong>' . ( '' !== $r['code'] ? ' <span class="d4p-mute">· your code ' . esc_html( $r['code'] ) . '</span>' : '' ) . ' <span class="d4p-mute">· stock ' . (int) $r['qty'] . '</span>' . ( '' !== $r['salt'] ? '<br><span class="d4u-small d4p-mute">' . esc_html( $r['salt'] ) . '</span>' : '' ) . '</legend>';
+			$out .= '<fieldset class="d4p-codes__item"><legend>' . ( 'queue' === $r['ai'] ? '<span class="d4p-codes__ai d4u-small">AI is checking this on Google — you can still choose yourself</span><br>' : '' ) . '<strong>' . esc_html( $r['name'] ) . '</strong>' . ( '' !== $r['code'] ? ' <span class="d4p-mute">· your code ' . esc_html( $r['code'] ) . '</span>' : '' ) . ' <span class="d4p-mute">· stock ' . (int) $r['qty'] . '</span>' . ( '' !== $r['salt'] ? '<br><span class="d4u-small d4p-mute">' . esc_html( $r['salt'] ) . '</span>' : '' ) . '</legend>';
 			foreach ( $sugg as $s ) {
 				$out .= '<label class="d4p-codes__opt"><input type="radio" name="m[' . (int) $r['id'] . ']" value="' . esc_attr( $s[0] ) . '"><span>' . esc_html( d4u_codes_med_label( $s[0] ) ) . ' <span class="d4p-codes__sku">' . esc_html( $s[0] ) . '</span></span><span class="d4p-codes__fit ' . ( $s[1] >= D4U_CODES_GOOD ? 'is-good' : '' ) . '">' . ( $s[1] >= D4U_CODES_GOOD ? 'Good match' : 'Maybe' ) . '</span></label>';
 			}

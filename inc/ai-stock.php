@@ -171,6 +171,20 @@ function d4u_ai_kick( $uid, $delay = 0 ) {
 
 add_action( 'd4u_ai_codes', 'd4u_ai_run', 10, 1 );
 
+/** Once: lines that were waiting for a pharmacist (or skipped for zero stock) go to the AI too. */
+add_action( 'init', function () {
+	if ( (int) get_option( 'd4u_ai_requeue', 0 ) >= 2 || ! d4u_ai_on() || ! function_exists( 'd4u_codes_table' ) ) {
+		return;
+	}
+	update_option( 'd4u_ai_requeue', 2, false );
+	global $wpdb;
+	$t = d4u_codes_table();
+	$wpdb->query( "UPDATE $t SET ai = 'queue' WHERE sku IS NULL AND ai IN ('', 'done')" ); // phpcs:ignore
+	foreach ( (array) $wpdb->get_col( "SELECT DISTINCT ph FROM $t WHERE ai = 'queue'" ) as $ph ) { // phpcs:ignore
+		d4u_ai_kick( (int) $ph );
+	}
+}, 30 );
+
 /** One batch: read up to 25 waiting lines with AI, link or add them, put the stock live, then queue the next batch. */
 function d4u_ai_run( $uid ) {
 	global $wpdb;
@@ -187,6 +201,12 @@ function d4u_ai_run( $uid ) {
 	// What AI already said about these names (any pharmacy) — no new call needed for those.
 	$need = array();
 	$read = array();
+	foreach ( $rows as $i => $r ) {
+		if ( 'you' === $r['how'] && null !== $r['sku'] ) { // the pharmacy chose itself: never changed by AI
+			$wpdb->query( $wpdb->prepare( "UPDATE $t SET ai = 'done' WHERE id = %d", $r['id'] ) ); // phpcs:ignore
+			unset( $rows[ $i ] );
+		}
+	}
 	foreach ( $rows as $r ) {
 		$c = d4u_ai_cache_get( $r['name'] );
 		if ( $c ) {
@@ -534,7 +554,7 @@ add_action( 'admin_post_d4u_ai', function () {
 	if ( ! d4u_ai_on() ) {
 		$wpdb->query( "UPDATE $t SET ai = '' WHERE ai = 'queue'" ); // phpcs:ignore
 	} else {
-		$wpdb->query( "UPDATE $t SET ai = 'queue' WHERE sku IS NULL AND qty > 0 AND ai = ''" ); // phpcs:ignore
+		$wpdb->query( "UPDATE $t SET ai = 'queue' WHERE sku IS NULL AND ai = ''" ); // phpcs:ignore
 		foreach ( (array) $wpdb->get_col( "SELECT DISTINCT ph FROM $t WHERE ai = 'queue'" ) as $ph ) { // phpcs:ignore
 			d4u_ai_kick( (int) $ph );
 		}
