@@ -28,7 +28,7 @@ function d4u_ai_opt( $key = '' ) {
 	$o = wp_parse_args(
 		(array) get_option( 'd4u_ai', array() ),
 		array(
-			'provider' => '',   // gemini | anthropic
+			'provider' => '',   // vertex | gemini | anthropic
 			'key'      => '',
 			'model'    => '',
 			'add_new'  => 'yes', // add medicines dawa4u doesn't have yet
@@ -39,13 +39,17 @@ function d4u_ai_opt( $key = '' ) {
 		$o['key'] = (string) D4U_AI_KEY;
 	}
 	if ( '' === $o['model'] ) {
-		$o['model'] = 'anthropic' === $o['provider'] ? 'claude-haiku-5-5' : 'gemini-3.6-flash';
+		$o['model'] = 'anthropic' === $o['provider'] ? 'claude-haiku-5-5' : ( 'vertex' === $o['provider'] ? 'gemini-4-neon' : 'gemini-3.6-flash' );
 	}
 	return $key ? $o[ $key ] : $o;
 }
 
 function d4u_ai_on() {
-	return in_array( d4u_ai_opt( 'provider' ), array( 'gemini', 'anthropic' ), true ) && '' !== d4u_ai_opt( 'key' );
+	$p = d4u_ai_opt( 'provider' );
+	if ( 'vertex' === $p ) {
+		return function_exists( 'd4u_svc_on' ) && d4u_svc_on(); // no key: the Google VM signs in by itself (ADC)
+	}
+	return in_array( $p, array( 'gemini', 'anthropic' ), true ) && '' !== d4u_ai_opt( 'key' );
 }
 
 /** Ask the AI. Returns the decoded JSON reply, or WP_Error. */
@@ -56,7 +60,27 @@ function d4u_ai_ask( $system, $user ) {
 		return new WP_Error( 'd4u_ai_cap', 'Daily AI limit reached (' . (int) $o['daily'] . ' calls).' );
 	}
 	set_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ), $n + 1, DAY_IN_SECONDS );
-	if ( 'anthropic' === $o['provider'] ) {
+	$pick_gemini = function ( $j ) {
+		$t = '';
+		foreach ( isset( $j['candidates'][0]['content']['parts'] ) ? (array) $j['candidates'][0]['content']['parts'] : array() as $p ) {
+			$t .= ( isset( $p['text'] ) && empty( $p['thought'] ) ) ? $p['text'] : '';
+		}
+		return $t;
+	};
+	if ( 'vertex' === $o['provider'] ) {
+		// Gemini on Vertex AI through the dawa4u services VM, which uses its own Google sign-in (no API key).
+		$body = wp_json_encode( array( 'system' => $system, 'user' => $user, 'model' => $o['model'] ) );
+		$res  = wp_remote_post(
+			d4u_svc_url() . '/v1/ai/generate',
+			array(
+				'timeout'     => 120,
+				'redirection' => 0,
+				'headers'     => d4u_svc_headers( $body ),
+				'body'        => $body,
+			)
+		);
+		$pick = $pick_gemini;
+	} elseif ( 'anthropic' === $o['provider'] ) {
 		$res  = wp_remote_post(
 			'https://api.anthropic.com/v1/messages',
 			array(
@@ -94,13 +118,7 @@ function d4u_ai_ask( $system, $user ) {
 				),
 			)
 		);
-		$pick = function ( $j ) {
-			$t = '';
-			foreach ( isset( $j['candidates'][0]['content']['parts'] ) ? (array) $j['candidates'][0]['content']['parts'] : array() as $p ) {
-				$t .= isset( $p['text'] ) ? $p['text'] : '';
-			}
-			return $t;
-		};
+		$pick = $pick_gemini;
 	}
 	if ( is_wp_error( $res ) ) {
 		return $res;
@@ -411,15 +429,15 @@ function d4u_ai_settings_html() {
 	$raw = wp_parse_args( (array) get_option( 'd4u_ai', array() ), array( 'key' => '', 'model' => '' ) );
 	$out = '<h2 style="margin-top:32px" id="ai">AI stock converter</h2>';
 	$out .= '<p>Pharmacies upload their Marg / billing-software stock file and do nothing else. AI reads each line (brand → generic name, strength, form), links it to the same dawa4u medicine, or adds it as a new medicine. ';
-	$out .= d4u_ai_on() ? '<strong style="color:#15803d">On</strong> (' . esc_html( $o['provider'] . ' · ' . $o['model'] ) . ').' : '<strong>Off</strong> — add an API key below. Until then, unsure lines wait for a pharmacist to check them.';
+	$out .= d4u_ai_on() ? '<strong style="color:#15803d">On</strong> (' . esc_html( $o['provider'] . ' · ' . $o['model'] ) . ').' : '<strong>Off</strong> — choose an AI service below' . ( 'vertex' === $o['provider'] ? ' (the Google VM needs Services connected above)' : ' and add its API key' ) . '. Until then, unsure lines wait for a pharmacist to check them.';
 	$out .= '</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'd4u_ai', '_wpnonce', true, false ) . '<input type="hidden" name="action" value="d4u_ai"><table class="form-table">';
 	$out .= '<tr><th>AI service</th><td><select name="provider">';
-	foreach ( array( '' => 'Off', 'gemini' => 'Google Gemini (key from Google AI Studio)', 'anthropic' => 'Anthropic Claude (key from console.anthropic.com)' ) as $k => $l ) {
+	foreach ( array( '' => 'Off', 'vertex' => 'Google Gemini through your Google VM (no API key — Vertex AI, VM sign-in)', 'gemini' => 'Google Gemini (key from Google AI Studio)', 'anthropic' => 'Anthropic Claude (key from console.anthropic.com)' ) as $k => $l ) {
 		$out .= '<option value="' . esc_attr( $k ) . '"' . selected( $o['provider'], $k, false ) . '>' . esc_html( $l ) . '</option>';
 	}
 	$out .= '</select></td></tr>';
 	$out .= '<tr><th>API key</th><td>' . ( defined( 'D4U_AI_KEY' ) ? 'Set in wp-config.php (<code>D4U_AI_KEY</code>).' : '<input name="key" type="password" class="regular-text" autocomplete="off" placeholder="' . ( '' !== (string) $raw['key'] ? 'Saved — leave empty to keep it' : '' ) . '">' ) . '</td></tr>';
-	$out .= '<tr><th>Model</th><td><input name="model" class="regular-text" value="' . esc_attr( (string) $raw['model'] ) . '" placeholder="' . esc_attr( $o['model'] ) . '"><p class="description">Leave empty for the default (Gemini: gemini-3.6-flash · Claude: claude-haiku-5-5).</p></td></tr>';
+	$out .= '<tr><th>Model</th><td><input name="model" class="regular-text" value="' . esc_attr( (string) $raw['model'] ) . '" placeholder="' . esc_attr( $o['model'] ) . '"><p class="description">Leave empty for the default (Google VM: gemini-4-neon · Gemini key: gemini-3.6-flash · Claude: claude-haiku-5-5).</p></td></tr>';
 	$out .= '<tr><th>New medicines</th><td><label><input type="checkbox" name="add_new" value="yes"' . checked( $o['add_new'], 'yes', false ) . '> Add medicines dawa4u doesn’t have yet (price = MRP from the file; no MRP → saved as a draft)</label></td></tr>';
 	$out .= '<tr><th>Most AI calls a day</th><td><input name="daily" type="number" min="10" max="20000" class="small-text" value="' . (int) $o['daily'] . '"> <span class="description">Each call reads 25 lines.</span></td></tr>';
 	$out .= '</table>' . get_submit_button( 'Save AI settings', 'secondary' ) . '</form>';
@@ -453,7 +471,7 @@ add_action( 'admin_post_d4u_ai', function () {
 	update_option(
 		'd4u_ai',
 		array(
-			'provider' => isset( $p['provider'] ) && in_array( $p['provider'], array( '', 'gemini', 'anthropic' ), true ) ? $p['provider'] : '',
+			'provider' => isset( $p['provider'] ) && in_array( $p['provider'], array( '', 'vertex', 'gemini', 'anthropic' ), true ) ? $p['provider'] : '',
 			'key'      => isset( $p['key'] ) && '' !== trim( $p['key'] ) ? sanitize_text_field( trim( $p['key'] ) ) : ( isset( $old['key'] ) ? $old['key'] : '' ),
 			'model'    => sanitize_text_field( isset( $p['model'] ) ? trim( $p['model'] ) : '' ),
 			'add_new'  => ! empty( $p['add_new'] ) ? 'yes' : 'no',
