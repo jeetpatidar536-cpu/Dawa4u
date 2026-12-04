@@ -348,10 +348,11 @@ function dawa4u_setup_site() {
 	$ids = array();
 	foreach ( dawa4u_pages() as $slug => $p ) {
 		$existing = get_page_by_path( $slug, OBJECT, 'page' );
-		if ( $existing ) {
+		if ( $existing && 'page' === $existing->post_type ) { // get_page_by_path also matches images with the same name
 			$ids[ $slug ] = $existing->ID;
 			continue;
 		}
+		dawa4u_free_slug( $slug );
 		$ids[ $slug ] = wp_insert_post( array(
 			'post_type'    => 'page',
 			'post_status'  => 'publish',
@@ -485,6 +486,56 @@ function dawa4u_setup_v2() {
 	}
 }
 add_action( 'init', 'dawa4u_setup_v2', 100 );
+
+/** An image (attachment) holding a page's name blocks the page: rename the image. */
+function dawa4u_free_slug( $slug ) {
+	$att = get_posts( array( 'post_type' => 'attachment', 'name' => $slug, 'post_status' => 'any', 'numberposts' => 1 ) );
+	if ( $att ) {
+		wp_update_post( array( 'ID' => $att[0]->ID, 'post_name' => $slug . '-image' ) );
+	}
+}
+
+/** v3 (1.3.2): make any of the theme's pages that are missing, and point menu items that went to an image at the page. */
+function dawa4u_setup_v3() {
+	if ( get_option( 'dawa4u_setup_v3' ) || ! get_option( 'dawa4u_setup_v1' ) ) {
+		return;
+	}
+	update_option( 'dawa4u_setup_v3', time() );
+	foreach ( dawa4u_pages() as $slug => $p ) {
+		$existing = get_page_by_path( $slug, OBJECT, 'page' );
+		if ( $existing && 'page' === $existing->post_type ) {
+			continue;
+		}
+		$att_id = ( $existing && 'attachment' === $existing->post_type ) ? (int) $existing->ID : 0;
+		dawa4u_free_slug( $slug );
+		$id = wp_insert_post( array(
+			'post_type'    => 'page',
+			'post_status'  => 'publish',
+			'post_title'   => $p[0],
+			'post_name'    => $slug,
+			'post_content' => $p[1],
+			'menu_order'   => $p[2],
+		) );
+		if ( ! $id || is_wp_error( $id ) || ! $att_id ) {
+			continue;
+		}
+		foreach ( wp_get_nav_menus() as $menu ) {
+			foreach ( (array) wp_get_nav_menu_items( $menu->term_id ) as $item ) {
+				if ( (int) $item->object_id === $att_id ) {
+					wp_update_nav_menu_item( $menu->term_id, $item->ID, array(
+						'menu-item-object-id' => $id,
+						'menu-item-object'    => 'page',
+						'menu-item-type'      => 'post_type',
+						'menu-item-status'    => 'publish',
+						'menu-item-position'  => $item->menu_order,
+					) );
+				}
+			}
+		}
+	}
+	flush_rewrite_rules( false );
+}
+add_action( 'init', 'dawa4u_setup_v3', 101 );
 
 /** Pages made before the apps moved into WordPress still hold the old github.io links: point them here. */
 add_filter( 'the_content', function ( $html ) {
