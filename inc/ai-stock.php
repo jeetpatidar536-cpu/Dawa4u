@@ -134,6 +134,9 @@ function d4u_ai_ask( $system, $user ) {
 	if ( wp_remote_retrieve_response_code( $res ) >= 300 || ! is_array( $j ) ) {
 		return new WP_Error( 'd4u_ai_http', 'AI service said: ' . wp_strip_all_tags( substr( $body, 0, 300 ) ) );
 	}
+	// Did Google Search really run for this answer? Prices are only trusted when it did.
+	$gm                       = isset( $j['candidates'][0]['groundingMetadata'] ) ? (array) $j['candidates'][0]['groundingMetadata'] : array();
+	$GLOBALS['d4u_ai_googled'] = ! empty( $gm['webSearchQueries'] ) || ! empty( $gm['groundingChunks'] );
 	$text = trim( $pick( $j ) );
 	$text = preg_replace( '/^```(?:json)?\s*|\s*```$/', '', $text ); // in case the reply is fenced
 	$out  = json_decode( $text, true );
@@ -271,10 +274,12 @@ function d4u_ai_read_lines( $rows ) {
 				. 'Also add "mrp": the printed MRP in Indian rupees for the pack in the line (or the usual strip/bottle pack when the line has no pack), as a number, only if you found it on a pharmacy website now; otherwise null. Never guess a price.'
 			: ' Add "mrp": null.' );
 	$user = "dawa4u list:\n" . wp_json_encode( $cands ) . "\n\nStock lines:\n" . wp_json_encode( $lines );
+	$GLOBALS['d4u_ai_googled'] = false;
 	$out  = d4u_ai_ask( $system, $user );
 	if ( is_wp_error( $out ) ) {
 		return $out;
 	}
+	$googled = ! empty( $GLOBALS['d4u_ai_googled'] );
 	$items = isset( $out['items'] ) && is_array( $out['items'] ) ? $out['items'] : ( isset( $out[0] ) ? $out : array() );
 	$rows  = array_values( $rows );
 	$got   = array();
@@ -284,6 +289,9 @@ function d4u_ai_read_lines( $rows ) {
 			continue;
 		}
 		$a = d4u_ai_clean( $a );
+		if ( ! $googled ) {
+			$a['mrp'] = 0; // no Google search happened, so a price would only be a guess
+		}
 		d4u_ai_cache_put( $rows[ $i ]['name'], $a );
 		$got[ $rows[ $i ]['id'] ] = $a;
 	}
