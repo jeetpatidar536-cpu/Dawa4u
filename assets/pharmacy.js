@@ -148,3 +148,59 @@
   setInterval(check, 20000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
 })();
+
+/* ---------- live AI panel on Item codes: updates every 2 seconds while the AI checks the stock file ---------- */
+(function () {
+  var box = document.querySelector('.d4p-live[data-live]');
+  if (!box || !window.fetch) return;
+  var url = box.getAttribute('data-live'), bar = box.querySelector('.d4p-live__bar i'), state = box.querySelector('.d4p-live__state'),
+    title = box.querySelector('.d4p-live__title'), model = box.querySelector('.d4p-live__model'), feed = box.querySelector('.d4p-live__feed'),
+    seenLines = {}, wasLeft = null, timer = null;
+  function fmt(n) { return (n || 0).toLocaleString('en-IN'); }
+  function dur(s) { s = Math.max(0, Math.round(s)); return s < 60 ? s + ' sec' : Math.floor(s / 60) + ' min ' + (s % 60 ? (s % 60) + ' sec' : ''); }
+  function ago(s) { return s < 5 ? 'now' : s < 60 ? s + 's ago' : Math.floor(s / 60) + 'm ago'; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function draw(d) {
+    box.classList.toggle('is-waiting', d.state === 'waiting');
+    box.classList.toggle('is-done', d.state === 'done');
+    ['done', 'left', 'linked', 'added', 'web', 'check'].forEach(function (k) {
+      var b = box.querySelector('[data-k="' + k + '"]');
+      if (b) b.textContent = fmt(d[k]);
+    });
+    bar.style.width = (d.items ? Math.round(100 * (d.items - d.left) / d.items) : 100) + '%';
+    model.textContent = d.model + (d.google ? ' · Google Search on' : '');
+    if (d.state === 'done') {
+      title.textContent = 'AI finished checking your stock';
+      state.textContent = 'All lines checked' + (d.secs ? ' in ' + dur(d.secs) : '') + '. ' + fmt(d.linked) + ' linked, ' + fmt(d.added) + ' added new' + (d.check ? ', ' + fmt(d.check) + ' left for you to check.' : '.');
+    } else if (d.state === 'waiting') {
+      title.textContent = 'AI is waiting';
+      state.textContent = (d.error || 'The AI service did not answer.') + (d.retry ? ' Next try in ' + d.retry + ' sec.' : ' Trying again now…') + ' ' + fmt(d.left) + ' lines waiting.';
+    } else {
+      title.textContent = 'AI is checking your stock';
+      state.textContent = (d.now ? 'Checking ' + fmt(d.now) + ' lines right now' + (d.google ? ' on Google' : '') + ' · ' : '') + fmt(d.left) + ' lines left' +
+        (d.perMin ? ' · ' + fmt(d.perMin) + ' lines a minute' : '') + (d.eta != null ? ' · about ' + dur(d.eta) + ' to go' : '');
+    }
+    var fresh = {};
+    feed.textContent = '';
+    (d.feed || []).forEach(function (f) {
+      var key = f.line + '|' + f.text, li = el('li', 'is-' + f.kind + (seenLines[key] ? '' : ' is-fresh'));
+      li.appendChild(el('b', '', f.line)); li.appendChild(el('span', '', f.text)); li.appendChild(el('em', '', ago(f.ago)));
+      feed.appendChild(li); fresh[key] = 1;
+    });
+    seenLines = fresh;
+    if (wasLeft && !d.left && d.state === 'done') { // just finished: show the new lists
+      setTimeout(function () { if (!document.querySelector('form.d4u-dirty')) location.reload(); }, 4000);
+    }
+    wasLeft = d.left;
+  }
+  function tick() {
+    if (document.hidden) return;
+    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (res) { if (res && res.success) draw(res.data); })
+      .catch(function () {});
+  }
+  tick();
+  timer = setInterval(tick, 2000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+})();

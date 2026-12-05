@@ -3,7 +3,7 @@
  * AI stock converter: the pharmacy uploads its Marg / billing-software file and does nothing else.
  *
  * Lines that match for sure (confirmed before, same dawa4u code, same name) are linked at upload. Every other line
- * with stock goes to AI in the background, 25 at a time:
+ * goes to AI in the background: 8 calls of 10 lines at the same time, wave after wave:
  *   - AI reads the line ("DOLO 650 TAB 15'S", "GLYCOMET 500 SR") and says what it is: generic name (salt), strength,
  *     form, release, pack, category, prescription or not.
  *   - If a dawa4u medicine has the same salt, strength and form, the line is linked to it (AI must be sure, and the
@@ -19,7 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'D4U_AI_BATCH', 25 );
+define( 'D4U_AI_BATCH', 10 ); // lines per AI call (small = fast answers)
+define( 'D4U_AI_PAR', 8 );    // AI calls at the same time
 define( 'D4U_AI_SURE', 0.8 ); // AI confidence needed to link to an existing dawa4u medicine
 
 /* ------------------------------------------------------------------ settings */
@@ -58,14 +59,20 @@ function d4u_ai_on() {
 	return in_array( $p, array( 'gemini', 'anthropic' ), true ) && '' !== d4u_ai_opt( 'key' );
 }
 
-/** Ask the AI. Returns the decoded JSON reply, or WP_Error. */
-function d4u_ai_ask( $system, $user ) {
-	$o = d4u_ai_opt();
-	$n = (int) get_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ) );
-	if ( $n >= max( 1, (int) $o['daily'] ) ) {
-		return new WP_Error( 'd4u_ai_cap', 'Daily AI limit reached (' . (int) $o['daily'] . ' calls).' );
+/** Count AI calls against the daily limit. Returns how many of $want may go now. */
+function d4u_ai_take_calls( $want ) {
+	$o    = d4u_ai_opt();
+	$n    = (int) get_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ) );
+	$can  = max( 0, min( (int) $want, max( 1, (int) $o['daily'] ) - $n ) );
+	if ( $can ) {
+		set_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ), $n + $can, DAY_IN_SECONDS );
 	}
-	set_transient( 'd4u_ai_day_' . gmdate( 'Ymd' ), $n + 1, DAY_IN_SECONDS );
+	return $can;
+}
+
+/** How to ask the configured AI: url, headers, body, timeout and how to pick the text out of the reply. */
+function d4u_ai_request( $system, $user ) {
+	$o = d4u_ai_opt();
 	$pick_gemini = function ( $j ) {
 		$t = '';
 		foreach ( isset( $j['candidates'][0]['content']['parts'] ) ? (array) $j['candidates'][0]['content']['parts'] : array() as $p ) {
@@ -76,72 +83,122 @@ function d4u_ai_ask( $system, $user ) {
 	if ( 'vertex' === $o['provider'] ) {
 		// Gemini on Vertex AI through the dawa4u services VM, which uses its own Google sign-in (no API key).
 		$body = wp_json_encode( array( 'system' => $system, 'user' => $user, 'model' => $o['model'], 'search' => d4u_ai_google() ) );
-		$res  = wp_remote_post(
-			d4u_svc_url() . '/v1/ai/generate',
-			array(
-				'timeout'     => 180,
-				'redirection' => 0,
-				'headers'     => d4u_svc_headers( $body ),
-				'body'        => $body,
-			)
-		);
-		$pick = $pick_gemini;
-	} elseif ( 'anthropic' === $o['provider'] ) {
-		$res  = wp_remote_post(
-			'https://api.anthropic.com/v1/messages',
-			array(
-				'timeout' => 90,
-				'headers' => array( 'x-api-key' => $o['key'], 'anthropic-version' => '2023-06-01', 'content-type' => 'application/json' ),
-				'body'    => wp_json_encode(
-					array(
-						'model'      => $o['model'],
-						'max_tokens' => 8000,
-						'system'     => $system,
-						'messages'   => array( array( 'role' => 'user', 'content' => $user ) ),
-					)
-				),
-			)
-		);
-		$pick = function ( $j ) {
-			$t = '';
-			foreach ( isset( $j['content'] ) ? (array) $j['content'] : array() as $c ) {
-				$t .= isset( $c['text'] ) ? $c['text'] : '';
-			}
-			return $t;
-		};
-	} else {
-		$res  = wp_remote_post(
-			'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $o['model'] ) . ':generateContent',
-			array(
-				'timeout' => 90,
-				'headers' => array( 'x-goog-api-key' => $o['key'], 'content-type' => 'application/json' ),
-				'body'    => wp_json_encode(
-					array(
-						'systemInstruction' => array( 'parts' => array( array( 'text' => $system ) ) ),
-						'contents'          => array( array( 'role' => 'user', 'parts' => array( array( 'text' => $user ) ) ) ),
-						'generationConfig'  => array( 'responseMimeType' => 'application/json', 'temperature' => 0 ),
-					)
-				),
-			)
-		);
-		$pick = $pick_gemini;
+		return array( 'url' => d4u_svc_url() . '/v1/ai/generate', 'headers' => d4u_svc_headers( $body ), 'body' => $body, 'timeout' => 180, 'pick' => $pick_gemini );
 	}
-	if ( is_wp_error( $res ) ) {
-		return $res;
+	if ( 'anthropic' === $o['provider'] ) {
+		return array(
+			'url'     => 'https://api.anthropic.com/v1/messages',
+			'timeout' => 90,
+			'headers' => array( 'x-api-key' => $o['key'], 'anthropic-version' => '2023-06-01', 'content-type' => 'application/json' ),
+			'body'    => wp_json_encode(
+				array(
+					'model'      => $o['model'],
+					'max_tokens' => 8000,
+					'system'     => $system,
+					'messages'   => array( array( 'role' => 'user', 'content' => $user ) ),
+				)
+			),
+			'pick'    => function ( $j ) {
+				$t = '';
+				foreach ( isset( $j['content'] ) ? (array) $j['content'] : array() as $c ) {
+					$t .= isset( $c['text'] ) ? $c['text'] : '';
+				}
+				return $t;
+			},
+		);
 	}
-	$body = (string) wp_remote_retrieve_body( $res );
-	$j    = json_decode( $body, true );
-	if ( wp_remote_retrieve_response_code( $res ) >= 300 || ! is_array( $j ) ) {
-		return new WP_Error( 'd4u_ai_http', 'AI service said: ' . wp_strip_all_tags( substr( $body, 0, 300 ) ) );
+	return array(
+		'url'     => 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $o['model'] ) . ':generateContent',
+		'timeout' => 90,
+		'headers' => array( 'x-goog-api-key' => $o['key'], 'content-type' => 'application/json' ),
+		'body'    => wp_json_encode(
+			array(
+				'systemInstruction' => array( 'parts' => array( array( 'text' => $system ) ) ),
+				'contents'          => array( array( 'role' => 'user', 'parts' => array( array( 'text' => $user ) ) ) ),
+				'generationConfig'  => array( 'responseMimeType' => 'application/json', 'temperature' => 0 ),
+			)
+		),
+		'pick'    => $pick_gemini,
+	);
+}
+
+/** One HTTP answer → [ decoded JSON | WP_Error, did Google Search run ]. */
+function d4u_ai_answer( $pick, $code, $body ) {
+	$j = json_decode( (string) $body, true );
+	if ( $code >= 300 || ! is_array( $j ) ) {
+		return array( new WP_Error( 'd4u_ai_http', 'AI service said: ' . wp_strip_all_tags( substr( (string) $body, 0, 300 ) ) ), false );
 	}
 	// Did Google Search really run for this answer? Prices are only trusted when it did.
-	$gm                       = isset( $j['candidates'][0]['groundingMetadata'] ) ? (array) $j['candidates'][0]['groundingMetadata'] : array();
-	$GLOBALS['d4u_ai_googled'] = ! empty( $gm['webSearchQueries'] ) || ! empty( $gm['groundingChunks'] );
+	$gm   = isset( $j['candidates'][0]['groundingMetadata'] ) ? (array) $j['candidates'][0]['groundingMetadata'] : array();
+	$g    = ! empty( $gm['webSearchQueries'] ) || ! empty( $gm['groundingChunks'] );
 	$text = trim( $pick( $j ) );
 	$text = preg_replace( '/^```(?:json)?\s*|\s*```$/', '', $text ); // in case the reply is fenced
 	$out  = json_decode( $text, true );
 	if ( ! is_array( $out ) ) {
-		return new WP_Error( 'd4u_ai_json', 'AI reply was not JSON: ' . substr( $text, 0, 200 ) );
+		return array( new WP_Error( 'd4u_ai_json', 'AI reply was not JSON: ' . substr( $text, 0, 200 ) ), $g );
+	}
+	return array( $out, $g );
+}
+
+/** Ask the AI once. Returns the decoded JSON reply, or WP_Error. */
+function d4u_ai_ask( $system, $user ) {
+	if ( ! d4u_ai_take_calls( 1 ) ) {
+		return new WP_Error( 'd4u_ai_cap', 'Daily AI limit reached (' . (int) d4u_ai_opt( 'daily' ) . ' calls).' );
+	}
+	$r   = d4u_ai_request( $system, $user );
+	$res = wp_remote_post( $r['url'], array( 'timeout' => $r['timeout'], 'redirection' => 0, 'headers' => $r['headers'], 'body' => $r['body'] ) );
+	if ( is_wp_error( $res ) ) {
+		return $res;
+	}
+	list( $out, $g )           = d4u_ai_answer( $r['pick'], (int) wp_remote_retrieve_response_code( $res ), wp_remote_retrieve_body( $res ) );
+	$GLOBALS['d4u_ai_googled'] = $g;
+	return $out;
+}
+
+/**
+ * Ask the AI several things at the same time (much faster than one after another).
+ *
+ * @param array $pairs [ key => [ system, user ] ]
+ * @return array [ key => [ reply|WP_Error, googled ] ]
+ */
+function d4u_ai_ask_many( $pairs ) {
+	$out  = array();
+	$can  = d4u_ai_take_calls( count( $pairs ) );
+	$reqs = array();
+	$meta = array();
+	foreach ( $pairs as $k => $p ) {
+		if ( $can-- <= 0 ) {
+			$out[ $k ] = array( new WP_Error( 'd4u_ai_cap', 'Daily AI limit reached (' . (int) d4u_ai_opt( 'daily' ) . ' calls).' ), false );
+			continue;
+		}
+		$r          = d4u_ai_request( $p[0], $p[1] );
+		$meta[ $k ] = $r;
+		$reqs[ $k ] = array(
+			'url'     => $r['url'],
+			'type'    => 'POST',
+			'headers' => $r['headers'],
+			'data'    => $r['body'],
+			'options' => array( 'timeout' => $r['timeout'], 'connect_timeout' => 15, 'follow_redirects' => false, 'verify' => ABSPATH . WPINC . '/certificates/ca-bundle.crt' ),
+		);
+	}
+	if ( ! $reqs ) {
+		return $out;
+	}
+	if ( 1 === count( $reqs ) || ! class_exists( '\WpOrg\Requests\Requests' ) ) {
+		foreach ( $meta as $k => $r ) {
+			$res       = wp_remote_post( $r['url'], array( 'timeout' => $r['timeout'], 'redirection' => 0, 'headers' => $r['headers'], 'body' => $r['body'] ) );
+			$out[ $k ] = is_wp_error( $res ) ? array( $res, false ) : d4u_ai_answer( $r['pick'], (int) wp_remote_retrieve_response_code( $res ), wp_remote_retrieve_body( $res ) );
+		}
+		return $out;
+	}
+	$resps = \WpOrg\Requests\Requests::request_multiple( $reqs );
+	foreach ( $meta as $k => $r ) {
+		$res = isset( $resps[ $k ] ) ? $resps[ $k ] : null;
+		if ( ! $res instanceof \WpOrg\Requests\Response ) {
+			$out[ $k ] = array( new WP_Error( 'd4u_ai_net', 'AI service did not answer: ' . ( $res instanceof \Exception ? $res->getMessage() : 'no reply' ) ), false );
+			continue;
+		}
+		$out[ $k ] = d4u_ai_answer( $r['pick'], (int) $res->status_code, $res->body );
 	}
 	return $out;
 }
@@ -185,50 +242,79 @@ add_action( 'init', function () {
 	}
 }, 30 );
 
-/** One batch: read up to 25 waiting lines with AI, link or add them, put the stock live, then queue the next batch. */
+/** One run from the background queue: a wave of lines, then queue the next wave right away. */
 function d4u_ai_run( $uid ) {
+	$r = d4u_ai_wave( (int) $uid );
+	if ( 'more' === $r ) {
+		d4u_ai_kick( $uid, 0 );
+	}
+}
+
+/**
+ * One wave: up to D4U_AI_PAR batches of D4U_AI_BATCH lines are sent to the AI at the same time,
+ * then linked or added, and the stock goes live.
+ *
+ * @return string more (lines left) · empty · error (AI failed; retry is scheduled) · busy (another run holds it)
+ */
+function d4u_ai_wave( $uid ) {
 	global $wpdb;
 	$uid = (int) $uid;
-	if ( ! d4u_ai_on() || ( function_exists( 'd4u_lock' ) && ! d4u_lock( 'ai_' . $uid ) ) ) {
-		return;
+	if ( ! d4u_ai_on() ) {
+		return 'empty';
+	}
+	if ( ! d4u_ai_busy_lock( $uid ) ) {
+		return 'busy';
 	}
 	$t    = d4u_codes_table();
-	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $t WHERE ph = %d AND ai = 'queue' ORDER BY qty DESC, id ASC LIMIT %d", $uid, D4U_AI_BATCH ), ARRAY_A ); // phpcs:ignore
+	$live = d4u_ai_live( $uid );
+	// After a failure, try one small batch first, so a broken AI service doesn't use up the daily limit.
+	$par  = empty( $live['err'] ) ? D4U_AI_PAR : 1;
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $t WHERE ph = %d AND ai = 'queue' ORDER BY qty DESC, id ASC LIMIT %d", $uid, $par * D4U_AI_BATCH ), ARRAY_A ); // phpcs:ignore
 	if ( ! $rows ) {
-		function_exists( 'd4u_unlock' ) && d4u_unlock( 'ai_' . $uid );
-		return;
+		d4u_ai_live_set( $uid, array( 'busy' => 0, 'end' => time(), 'err' => '' ) );
+		d4u_ai_busy_unlock( $uid );
+		return 'empty';
 	}
-	// What AI already said about these names (any pharmacy) — no new call needed for those.
-	$need = array();
+	if ( empty( $live['start'] ) || ! empty( $live['end'] ) ) { // a new run: start the stats again
+		$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $t WHERE ph = %d AND ai = 'queue'", $uid ) ); // phpcs:ignore
+		$live = d4u_ai_live_set( $uid, array( 'start' => time(), 'end' => 0, 'q0' => $left, 'done' => 0, 'linked' => 0, 'added' => 0, 'web' => 0, 'skip' => 0, 'err' => '' ), true );
+	}
+	d4u_ai_live_set( $uid, array( 'busy' => count( $rows ), 'wave_at' => time() ) );
 	$read = array();
+	$need = array();
 	foreach ( $rows as $i => $r ) {
 		if ( 'you' === $r['how'] && null !== $r['sku'] ) { // the pharmacy chose itself: never changed by AI
 			$wpdb->query( $wpdb->prepare( "UPDATE $t SET ai = 'done' WHERE id = %d", $r['id'] ) ); // phpcs:ignore
 			unset( $rows[ $i ] );
+			continue;
 		}
-	}
-	foreach ( $rows as $r ) {
-		$c = d4u_ai_cache_get( $r['name'] );
+		$c = d4u_ai_cache_get( $r['name'] ); // what AI already said about this name (any pharmacy): no new call
 		if ( $c ) {
 			$read[ $r['id'] ] = $c;
 		} else {
 			$need[] = $r;
 		}
 	}
+	$errors = array();
+	$failed = array();
 	if ( $need ) {
-		$got = d4u_ai_read_lines( $need );
-		if ( is_wp_error( $got ) ) {
-			d4u_ai_log( $got->get_error_message() );
-			$tries = (int) get_user_meta( $uid, 'd4u_ai_tries', true ) + 1;
-			update_user_meta( $uid, 'd4u_ai_tries', $tries );
-			function_exists( 'd4u_unlock' ) && d4u_unlock( 'ai_' . $uid );
-			d4u_ai_kick( $uid, min( HOUR_IN_SECONDS, 60 * $tries * $tries ) ); // try again later, waiting longer each time
-			return;
+		$batches = array_chunk( $need, D4U_AI_BATCH );
+		foreach ( d4u_ai_read_many( $batches ) as $k => $got ) {
+			if ( is_wp_error( $got ) ) {
+				$errors[] = $got->get_error_message();
+				foreach ( $batches[ $k ] as $r ) {
+					$failed[ $r['id'] ] = true; // stays in the queue for the next try
+				}
+			} else {
+				$read += $got;
+			}
 		}
-		delete_user_meta( $uid, 'd4u_ai_tries' );
-		$read += $got;
 	}
+	$st = array( 'done' => 0, 'linked' => 0, 'added' => 0, 'web' => 0, 'skip' => 0 );
 	foreach ( $rows as $r ) {
+		if ( isset( $failed[ $r['id'] ] ) ) {
+			continue;
+		}
 		$a = isset( $read[ $r['id'] ] ) ? $read[ $r['id'] ] : null;
 		list( $sku, $how ) = $a ? d4u_ai_place( $r, $a ) : array( null, '' );
 		$wpdb->query( // phpcs:ignore
@@ -236,13 +322,210 @@ function d4u_ai_run( $uid ) {
 				? $wpdb->prepare( "UPDATE $t SET ai = 'done' WHERE id = %d", $r['id'] ) // phpcs:ignore
 				: $wpdb->prepare( "UPDATE $t SET ai = 'done', sku = %s, how = %s WHERE id = %d", $sku, $how, $r['id'] ) // phpcs:ignore
 		);
+		++$st['done'];
+		d4u_ai_feed( $uid, $r, $a, $sku, $how, $st );
 	}
-	d4u_codes_rebuild_stock( $uid );
-	function_exists( 'd4u_unlock' ) && d4u_unlock( 'ai_' . $uid );
-	if ( (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $t WHERE ph = %d AND ai = 'queue'", $uid ) ) ) { // phpcs:ignore
-		d4u_ai_kick( $uid, 2 );
+	if ( $st['done'] ) {
+		d4u_codes_rebuild_stock( $uid );
 	}
+	$live = d4u_ai_live( $uid );
+	foreach ( $st as $k => $v ) {
+		$live[ $k ] = (int) ( isset( $live[ $k ] ) ? $live[ $k ] : 0 ) + $v;
+	}
+	$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $t WHERE ph = %d AND ai = 'queue'", $uid ) ); // phpcs:ignore
+	$live['busy'] = 0;
+	if ( $errors && ! $st['done'] ) {
+		d4u_ai_log( $errors[0] );
+		$tries          = (int) get_user_meta( $uid, 'd4u_ai_tries', true ) + 1;
+		$wait           = min( HOUR_IN_SECONDS, 60 * $tries * $tries );
+		$live['err']    = $errors[0];
+		$live['retry']  = time() + $wait;
+		update_user_meta( $uid, 'd4u_ai_tries', $tries );
+		d4u_ai_live_set( $uid, $live, true );
+		d4u_ai_busy_unlock( $uid );
+		d4u_ai_kick( $uid, $wait ); // try again later, waiting longer each time (an open pharmacy app retries every minute)
+		return 'error';
+	}
+	if ( $errors ) {
+		d4u_ai_log( $errors[0] ); // some batches failed: they are retried in the next wave
+	}
+	delete_user_meta( $uid, 'd4u_ai_tries' );
+	$live['err']   = '';
+	$live['retry'] = 0;
+	if ( ! $left ) {
+		$live['end'] = time();
+	}
+	d4u_ai_live_set( $uid, $live, true );
+	d4u_ai_busy_unlock( $uid );
+	return $left ? 'more' : 'empty';
 }
+
+/* ------------------------------------------------------------------ live stats for the pharmacy app */
+
+function d4u_ai_live( $uid ) {
+	return (array) get_option( 'd4u_ai_live_' . (int) $uid, array() );
+}
+
+function d4u_ai_live_set( $uid, $vals, $replace = false ) {
+	$live = $replace ? (array) $vals : array_merge( d4u_ai_live( $uid ), (array) $vals );
+	update_option( 'd4u_ai_live_' . (int) $uid, $live, false );
+	return $live;
+}
+
+/** What the AI just did with one line, for the live list in the pharmacy app. */
+function d4u_ai_feed( $uid, $row, $a, $sku, $how, &$st ) {
+	$name = $sku ? d4u_codes_med_label( $sku ) : '';
+	if ( 'new' === $how ) {
+		$id   = wc_get_product_id_by_sku( $sku );
+		$web  = $id && 'web' === get_post_meta( $id, '_d4u_mrp_src', true );
+		$text = 'Added new: ' . $name . ( $web ? ' · MRP from Google' : '' );
+		$kind = 'new';
+		++$st['added'];
+		$st['web'] += $web ? 1 : 0;
+	} elseif ( $sku ) {
+		$text = 'Linked to ' . $name;
+		$kind = 'link';
+		++$st['linked'];
+	} else {
+		$text = $a && ( 'other' === $a['kind'] || '' === $a['generic'] ) ? 'Not a medicine — skipped' : 'Not sure — left for you to check';
+		$kind = 'skip';
+		++$st['skip'];
+	}
+	$feed   = (array) get_transient( 'd4u_ai_feed_' . (int) $uid );
+	$feed[] = array( time(), (string) $row['name'], $text, $kind );
+	set_transient( 'd4u_ai_feed_' . (int) $uid, array_slice( $feed, -14 ), DAY_IN_SECONDS );
+}
+
+/** A run lock that lasts as long as an AI wave can take (the short general lock expires after 20 s). */
+function d4u_ai_busy_lock( $uid ) {
+	global $wpdb;
+	$key  = 'd4u_aibusy_' . (int) $uid;
+	$prev = $wpdb->suppress_errors( true );
+	$ok   = $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $key, (string) ( time() + 280 ) ) ); // phpcs:ignore
+	$wpdb->suppress_errors( $prev );
+	if ( $ok ) {
+		return true;
+	}
+	$until = (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ) ); // phpcs:ignore
+	if ( $until && $until < time() ) {
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $key, (string) $until ) ); // phpcs:ignore
+		return d4u_ai_busy_lock( $uid );
+	}
+	return false;
+}
+
+function d4u_ai_busy_unlock( $uid ) {
+	global $wpdb;
+	$wpdb->delete( $wpdb->options, array( 'option_name' => 'd4u_aibusy_' . (int) $uid ) );
+}
+
+function d4u_ai_is_busy( $uid ) {
+	global $wpdb;
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'd4u_aibusy_' . (int) $uid ) ) > time(); // phpcs:ignore
+}
+
+/** Start a wave right now in a separate request (does not wait for it). */
+function d4u_ai_spawn( $uid ) {
+	$t = time();
+	wp_remote_post(
+		admin_url( 'admin-ajax.php' ),
+		array(
+			'blocking'  => false,
+			'timeout'   => 1,
+			'sslverify' => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore -- WordPress core filter
+			'body'      => array( 'action' => 'd4u_ai_tick', 'uid' => (int) $uid, 't' => $t, 'k' => hash_hmac( 'sha256', (int) $uid . '|' . $t, wp_salt( 'nonce' ) ) ),
+		)
+	);
+}
+
+/** The request d4u_ai_spawn starts: runs waves for up to ~4 minutes. */
+function d4u_ai_tick() {
+	$uid = isset( $_POST['uid'] ) ? absint( $_POST['uid'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification -- signed below
+	$t   = isset( $_POST['t'] ) ? absint( $_POST['t'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification
+	$k   = isset( $_POST['k'] ) ? sanitize_text_field( wp_unslash( $_POST['k'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification
+	if ( ! $uid || abs( time() - $t ) > 60 || ! hash_equals( hash_hmac( 'sha256', $uid . '|' . $t, wp_salt( 'nonce' ) ), $k ) ) {
+		wp_die( '', '', array( 'response' => 403 ) );
+	}
+	ignore_user_abort( true );
+	if ( function_exists( 'set_time_limit' ) ) {
+		@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+	}
+	if ( function_exists( 'fastcgi_finish_request' ) ) {
+		fastcgi_finish_request();
+	}
+	$stop = time() + 230;
+	do {
+		$r = d4u_ai_wave( $uid );
+	} while ( 'more' === $r && time() < $stop );
+	if ( 'more' === $r ) {
+		d4u_ai_kick( $uid, 0 );
+	}
+	wp_die( '', '', array( 'response' => 200 ) );
+}
+add_action( 'wp_ajax_d4u_ai_tick', 'd4u_ai_tick' );
+add_action( 'wp_ajax_nopriv_d4u_ai_tick', 'd4u_ai_tick' );
+
+/** Live numbers for the pharmacy app (polled every 2 seconds while the Item codes screen is open). */
+function d4u_ai_live_data( $uid ) {
+	$c    = d4u_codes_counts( $uid );
+	$live = d4u_ai_live( $uid );
+	$now  = time();
+	$busy = d4u_ai_is_busy( $uid );
+	// The app is open and lines are waiting: start a wave now instead of waiting for WordPress' background jobs.
+	if ( $c['queue'] && ! $busy && d4u_ai_on() && ( empty( $live['retry'] ) || $live['retry'] <= $now || ( $now - (int) ( isset( $live['wave_at'] ) ? $live['wave_at'] : 0 ) ) >= 60 ) && ( $now - (int) get_transient( 'd4u_ai_nudge_' . $uid ) ) >= 8 ) {
+		set_transient( 'd4u_ai_nudge_' . $uid, $now, 60 );
+		d4u_ai_spawn( $uid );
+		$busy = true;
+	}
+	$start = (int) ( isset( $live['start'] ) ? $live['start'] : 0 );
+	$done  = (int) ( isset( $live['done'] ) ? $live['done'] : 0 );
+	$secs  = $start ? max( 1, ( empty( $live['end'] ) ? $now : (int) $live['end'] ) - $start ) : 0;
+	$rate  = $done && $secs ? $done / $secs : 0; // lines a second
+	$state = ! d4u_ai_on() ? 'off' : ( ! $c['queue'] ? 'done' : ( ! empty( $live['err'] ) && ! $busy ? 'waiting' : 'working' ) );
+	$err   = (string) ( isset( $live['err'] ) ? $live['err'] : '' );
+	if ( false !== stripos( $err, 'eligible paid billing' ) ) {
+		$err = 'Google needs a paid billing account for this AI model (Google Cloud → Billing → upgrade).';
+	} elseif ( false !== stripos( $err, '429' ) || false !== stripos( $err, 'RESOURCE_EXHAUSTED' ) ) {
+		$err = 'Google is busy (too many requests). Trying again shortly.';
+	} elseif ( false !== stripos( $err, 'Daily AI limit' ) ) {
+		$err = 'Today\'s AI limit is used up. It continues tomorrow, or raise the limit in the AI settings.';
+	} elseif ( strlen( $err ) > 160 ) {
+		$err = substr( $err, 0, 160 ) . '…';
+	}
+	$feed = array();
+	foreach ( array_reverse( (array) get_transient( 'd4u_ai_feed_' . $uid ) ) as $f ) {
+		$feed[] = array( 'ago' => max( 0, $now - (int) $f[0] ), 'line' => (string) $f[1], 'text' => (string) $f[2], 'kind' => (string) $f[3] );
+	}
+	return array(
+		'state'  => $state,
+		'items'  => $c['items'],
+		'left'   => $c['queue'],
+		'now'    => $busy ? (int) ( isset( $live['busy'] ) ? $live['busy'] : 0 ) : 0,
+		'done'   => $done,
+		'linked' => (int) ( isset( $live['linked'] ) ? $live['linked'] : 0 ),
+		'added'  => (int) ( isset( $live['added'] ) ? $live['added'] : 0 ),
+		'web'    => (int) ( isset( $live['web'] ) ? $live['web'] : 0 ),
+		'skip'   => (int) ( isset( $live['skip'] ) ? $live['skip'] : 0 ),
+		'check'  => $c['check'],
+		'secs'   => $secs,
+		'perMin' => (int) round( $rate * 60 ),
+		'eta'    => $rate && $c['queue'] ? (int) ceil( $c['queue'] / $rate ) : null,
+		'retry'  => ! empty( $live['retry'] ) && $live['retry'] > $now ? min( 60, (int) $live['retry'] - $now ) : 0,
+		'error'  => 'waiting' === $state ? $err : '',
+		'google' => d4u_ai_google(),
+		'model'  => d4u_ai_opt( 'model' ),
+		'feed'   => $feed,
+	);
+}
+
+add_action( 'wc_ajax_d4u_ai_live', function () {
+	nocache_headers();
+	$uid = get_current_user_id();
+	if ( ! $uid || ! ( d4u_is_boss( $uid ) || ( d4u_is_pharmacy( $uid ) && 'approved' === d4u_status( $uid ) ) ) ) {
+		wp_send_json_error( null, 403 );
+	}
+	wp_send_json_success( d4u_ai_live_data( $uid ) );
+} );
 
 /* ------------------------------------------------------------------ asking the AI */
 
@@ -267,8 +550,8 @@ function d4u_ai_candidates( $rows ) {
 	return array_slice( array_keys( $pick ), 0, 400 );
 }
 
-/** @return array|WP_Error [ row id => reading ] */
-function d4u_ai_read_lines( $rows ) {
+/** The question for a batch of stock lines: [ system, user ]. */
+function d4u_ai_prompt( $rows ) {
 	$cat   = d4u_codes_catalog();
 	$cands = array();
 	foreach ( d4u_ai_candidates( $rows ) as $sku ) {
@@ -294,12 +577,35 @@ function d4u_ai_read_lines( $rows ) {
 				. 'Also add "mrp": the printed MRP in Indian rupees for the pack in the line (or the usual strip/bottle pack when the line has no pack), as a number, only if you found it on a pharmacy website now; otherwise null. Never guess a price.'
 			: ' Add "mrp": null.' );
 	$user = "dawa4u list:\n" . wp_json_encode( $cands ) . "\n\nStock lines:\n" . wp_json_encode( $lines );
+	return array( $system, $user );
+}
+
+/** @return array|WP_Error [ row id => reading ] */
+function d4u_ai_read_lines( $rows ) {
+	list( $system, $user )     = d4u_ai_prompt( $rows );
 	$GLOBALS['d4u_ai_googled'] = false;
-	$out  = d4u_ai_ask( $system, $user );
+	$out                       = d4u_ai_ask( $system, $user );
+	return d4u_ai_parse( $rows, $out, ! empty( $GLOBALS['d4u_ai_googled'] ) );
+}
+
+/** Several batches at the same time. @return array [ batch key => [ row id => reading ] | WP_Error ] */
+function d4u_ai_read_many( $batches ) {
+	$pairs = array();
+	foreach ( $batches as $k => $rows ) {
+		$pairs[ $k ] = d4u_ai_prompt( $rows );
+	}
+	$out = array();
+	foreach ( d4u_ai_ask_many( $pairs ) as $k => $a ) {
+		$out[ $k ] = d4u_ai_parse( $batches[ $k ], $a[0], $a[1] );
+	}
+	return $out;
+}
+
+/** AI reply for one batch → [ row id => reading ] (kept for every pharmacy), or WP_Error. */
+function d4u_ai_parse( $rows, $out, $googled ) {
 	if ( is_wp_error( $out ) ) {
 		return $out;
 	}
-	$googled = ! empty( $GLOBALS['d4u_ai_googled'] );
 	$items = isset( $out['items'] ) && is_array( $out['items'] ) ? $out['items'] : ( isset( $out[0] ) ? $out : array() );
 	$rows  = array_values( $rows );
 	$got   = array();
@@ -506,7 +812,7 @@ function d4u_ai_settings_html() {
 	$out .= '<tr><th>Model</th><td><input name="model" class="regular-text" value="' . esc_attr( (string) $raw['model'] ) . '" placeholder="' . esc_attr( $o['model'] ) . '"><p class="description">Leave empty for the default (Google VM: gemini-4-neon · Gemini key: gemini-3.6-flash · Claude: claude-haiku-5-5).</p></td></tr>';
 	$out .= '<tr><th>New medicines</th><td><label><input type="checkbox" name="add_new" value="yes"' . checked( $o['add_new'], 'yes', false ) . '> Add medicines dawa4u doesn’t have yet (price = MRP from the file; no MRP → saved as a draft)</label></td></tr>';
 	$out .= '<tr><th>Google Search</th><td><label><input type="checkbox" name="google" value="yes"' . checked( $o['google'], 'yes', false ) . '> Let the AI look up unknown brands and the MRP on Google, and add those medicines by itself</label><p class="description">Google VM only. 5,000 Google searches a month are free, then about $14 per 1,000. A pharmacy\'s own MRP replaces a Google price as soon as its file has one, and pharmacies can change the name, MRP and prescription flag of anything the AI added (Pharmacy app → Item codes → Linked). You can change everything under Products too.</p></td></tr>';
-	$out .= '<tr><th>Most AI calls a day</th><td><input name="daily" type="number" min="10" max="20000" class="small-text" value="' . (int) $o['daily'] . '"> <span class="description">Each call reads 25 lines.</span></td></tr>';
+	$out .= '<tr><th>Most AI calls a day</th><td><input name="daily" type="number" min="10" max="20000" class="small-text" value="' . (int) $o['daily'] . '"> <span class="description">Each call reads 10 lines; 8 calls run at the same time.</span></td></tr>';
 	$out .= '</table>' . get_submit_button( 'Save AI settings', 'secondary' ) . '</form>';
 	if ( d4u_ai_on() ) {
 		$out .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'd4u_ai_test', '_wpnonce', true, false ) . '<input type="hidden" name="action" value="d4u_ai_test">' . get_submit_button( 'Test AI (reads 2 sample lines, changes nothing)', 'secondary', 'submit', false ) . '</form>';

@@ -618,6 +618,20 @@ function d4u_codes_fix_fields( $row_id, $sku ) {
 	return $out . '</details>';
 }
 
+/** Live AI panel: numbers update every 2 seconds while the AI checks the stock file. */
+function d4u_ai_live_panel( $c ) {
+	$box = function ( $k, $label ) {
+		return '<div class="d4p-live__n"><b data-k="' . esc_attr( $k ) . '">0</b><span>' . esc_html( $label ) . '</span></div>';
+	};
+	$out  = '<section class="d4u-card d4p-live" data-d4p-stay data-live="' . esc_url( WC_AJAX::get_endpoint( 'd4u_ai_live' ) ) . '">';
+	$out .= '<div class="d4p-live__head"><span class="d4p-live__dot"></span><strong class="d4p-live__title">AI is checking your stock</strong> <span class="d4p-live__model d4u-small d4p-mute"></span></div>';
+	$out .= '<div class="d4p-live__bar"><i style="width:' . ( $c['items'] ? (int) round( 100 * ( $c['items'] - $c['queue'] ) / $c['items'] ) : 0 ) . '%"></i></div>';
+	$out .= '<p class="d4p-live__state d4u-small">' . esc_html( number_format_i18n( $c['queue'] ) ) . ' lines left.</p>';
+	$out .= '<div class="d4p-live__nums">' . $box( 'done', 'Checked now' ) . $box( 'left', 'Left' ) . $box( 'linked', 'Linked' ) . $box( 'added', 'Added new' ) . $box( 'web', 'MRP from Google' ) . $box( 'check', 'For you to check' ) . '</div>';
+	$out .= '<ol class="d4p-live__feed" aria-live="polite"></ol>';
+	return $out . '</section>';
+}
+
 /* ------------------------------------------------------------------ "Item codes" screen */
 
 function d4u_codes_med_label( $sku ) {
@@ -663,9 +677,9 @@ function d4u_ph_view_codes( $uid, $boss ) {
 		$out .= '<span class="d4p-chip is-on"><span class="d4p-dot is-on"></span>' . esc_html( number_format_i18n( $c['added'] ) ) . ' new medicines added to dawa4u</span>';
 	}
 	$out .= '</div>';
-	if ( $c['queue'] ) {
-		$done = $c['items'] - $c['queue'];
-		$out .= '<div class="d4u-card d4p-ai-progress" data-d4p-stay><strong>AI is converting your stock</strong> — ' . esc_html( number_format_i18n( $c['queue'] ) ) . ' lines left. You don’t need to do anything; your stock goes live as it finishes. <progress max="' . (int) $c['items'] . '" value="' . (int) $done . '"></progress><meta http-equiv="refresh" content="20"></div>';
+	$live = function_exists( 'd4u_ai_live' ) ? d4u_ai_live( $uid ) : array();
+	if ( function_exists( 'd4u_ai_on' ) && d4u_ai_on() && ( $c['queue'] || ( ! empty( $live['end'] ) && time() - (int) $live['end'] < 900 ) ) ) {
+		$out .= d4u_ai_live_panel( $c );
 	}
 
 	$out .= '<div class="d4u-card d4p-codes__get"><div><strong>Your products in dawa4u style</strong><p class="d4u-small d4p-mute">Your item code and name next to the dawa4u item code, medicine, pack, MRP and your stock. Import it into your billing software once, or keep it for reference.</p></div>';
