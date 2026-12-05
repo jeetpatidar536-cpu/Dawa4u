@@ -132,6 +132,10 @@ function d4u_ai_answer( $pick, $code, $body ) {
 	$gm   = isset( $j['candidates'][0]['groundingMetadata'] ) ? (array) $j['candidates'][0]['groundingMetadata'] : array();
 	$g    = ! empty( $gm['webSearchQueries'] ) || ! empty( $gm['groundingChunks'] );
 	$text = trim( $pick( $j ) );
+	if ( '' === $text ) { // say why the AI gave no answer (thinking used up the space, blocked, …)
+		$why = isset( $j['candidates'][0]['finishReason'] ) ? (string) $j['candidates'][0]['finishReason'] : ( isset( $j['promptFeedback']['blockReason'] ) ? 'blocked: ' . $j['promptFeedback']['blockReason'] : ( isset( $j['stop_reason'] ) ? (string) $j['stop_reason'] : 'no text' ) );
+		return array( new WP_Error( 'd4u_ai_empty', 'AI gave an empty answer (' . sanitize_text_field( $why ) . ').' ), $g );
+	}
 	$text = preg_replace( '/^```(?:json)?\s*|\s*```$/', '', $text ); // in case the reply is fenced
 	$out  = json_decode( $text, true );
 	if ( ! is_array( $out ) ) {
@@ -391,7 +395,7 @@ function d4u_ai_feed( $uid, $row, $a, $sku, $how, &$st ) {
 		$kind = 'skip';
 		++$st['skip'];
 	}
-	$feed   = (array) get_transient( 'd4u_ai_feed_' . (int) $uid );
+	$feed   = get_transient( 'd4u_ai_feed_' . (int) $uid ) ?: array();
 	$feed[] = array( time(), (string) $row['name'], $text, $kind );
 	set_transient( 'd4u_ai_feed_' . (int) $uid, array_slice( $feed, -14 ), DAY_IN_SECONDS );
 }
@@ -493,7 +497,7 @@ function d4u_ai_live_data( $uid ) {
 		$err = substr( $err, 0, 160 ) . '…';
 	}
 	$feed = array();
-	foreach ( array_reverse( (array) get_transient( 'd4u_ai_feed_' . $uid ) ) as $f ) {
+	foreach ( array_reverse( get_transient( 'd4u_ai_feed_' . $uid ) ?: array() ) as $f ) {
 		$feed[] = array( 'ago' => max( 0, $now - (int) $f[0] ), 'line' => (string) $f[1], 'text' => (string) $f[2], 'kind' => (string) $f[3] );
 	}
 	return array(
