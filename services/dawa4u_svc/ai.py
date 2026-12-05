@@ -62,7 +62,12 @@ async def generate(http: httpx.AsyncClient, data: dict) -> dict:
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0,
+            "maxOutputTokens": int(os.getenv("VERTEX_MAX_TOKENS", "32768")),  # room for thinking + the answer
+            "thinkingConfig": {"thinkingLevel": os.getenv("VERTEX_THINKING", "LOW")},  # fast: stock lines need little thinking
+        },
     }
     if search:
         body["tools"] = [{"googleSearch": {}}]  # let Gemini look things up on Google Search
@@ -74,6 +79,9 @@ async def generate(http: httpx.AsyncClient, data: dict) -> dict:
             raise HTTPException(504, f"Vertex AI did not answer: {e.__class__.__name__}")
 
     res = await send(body)
+    if res.status_code == 400 and "thinking" in res.text.lower():
+        body["generationConfig"].pop("thinkingConfig", None)  # a model without thinking levels
+        res = await send(body)
     if res.status_code == 400 and search:
         # Some models refuse JSON mode together with Google Search: ask again without JSON mode (the prompt still asks for JSON).
         body["generationConfig"].pop("responseMimeType", None)
