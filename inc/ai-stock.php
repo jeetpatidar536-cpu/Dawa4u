@@ -48,7 +48,8 @@ function d4u_ai_opt( $key = '' ) {
 
 /** Is Google Search on for the AI (only through the Google VM)? */
 function d4u_ai_google() {
-	return 'vertex' === d4u_ai_opt( 'provider' ) && 'yes' === d4u_ai_opt( 'google' );
+	// d4u_ai_nosearch: the services server can't run Google Search yet (it needs a restart to get it) — work without it meanwhile.
+	return 'vertex' === d4u_ai_opt( 'provider' ) && 'yes' === d4u_ai_opt( 'google' ) && ! get_transient( 'd4u_ai_nosearch' );
 }
 
 function d4u_ai_on() {
@@ -134,6 +135,9 @@ function d4u_ai_answer( $pick, $code, $body ) {
 	$text = trim( $pick( $j ) );
 	if ( '' === $text ) { // say why the AI gave no answer (thinking used up the space, blocked, …)
 		$why = isset( $j['candidates'][0]['finishReason'] ) ? (string) $j['candidates'][0]['finishReason'] : ( isset( $j['promptFeedback']['blockReason'] ) ? 'blocked: ' . $j['promptFeedback']['blockReason'] : ( isset( $j['stop_reason'] ) ? (string) $j['stop_reason'] : 'no text' ) );
+		if ( 'MALFORMED_FUNCTION_CALL' === $why ) {
+			set_transient( 'd4u_ai_nosearch', 1, 30 * MINUTE_IN_SECONDS ); // it tried to search but no search tool came with the request
+		}
 		return array( new WP_Error( 'd4u_ai_empty', 'AI gave an empty answer (' . sanitize_text_field( $why ) . ').' ), $g );
 	}
 	$text = preg_replace( '/^```(?:json)?\s*|\s*```$/', '', $text ); // in case the reply is fenced
